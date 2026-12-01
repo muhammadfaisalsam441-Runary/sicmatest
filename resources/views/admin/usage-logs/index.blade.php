@@ -212,9 +212,18 @@
 
                                     {{-- Status --}}
                                     <td class="px-4 py-3 whitespace-nowrap">
-                                        <x-status-badge :variant="$log->status === ReservationStatus::InUse ? 'danger' : 'success'">
-                                            {{ $log->status->label() }}
-                                        </x-status-badge>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-status-badge :variant="$log->status === ReservationStatus::InUse ? 'danger' : 'success'">
+                                                {{ $log->status->label() }}
+                                            </x-status-badge>
+                                            @if ($log->checkin)
+                                                <a href="{{ route('admin.monitoring.index', ['tanggal' => $date->toDateString(), 'ruang' => $log->room_id]) }}"
+                                                   class="inline-flex items-center gap-1 rounded-full border border-border bg-page px-2.5 py-0.5 text-xs font-medium text-primary hover:bg-primary-soft transition">
+                                                    <i data-lucide="camera" class="size-3.5 shrink-0" aria-hidden="true"></i>
+                                                    <span>Bukti foto</span>
+                                                </a>
+                                            @endif
+                                        </div>
                                     </td>
                                 </tr>
                             @endforeach

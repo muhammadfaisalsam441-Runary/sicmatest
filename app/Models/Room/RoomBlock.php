@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Pemblokiran ruang — satu-satunya sumber pengecekan bentrok.
@@ -52,6 +53,14 @@ class RoomBlock extends Model
     public function scheduleVersion(): BelongsTo
     {
         return $this->belongsTo(ScheduleVersion::class);
+    }
+
+    /**
+     * @return HasOne<RoomCheckin, $this>
+     */
+    public function checkin(): HasOne
+    {
+        return $this->hasOne(RoomCheckin::class, 'room_block_id');
     }
 
     /**

@@ -11,6 +11,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Academic\SessionReschedule;
 use App\Models\Reservation\Reservation;
 use App\Models\Room\RoomBlock;
+use App\Models\Room\RoomCheckin;
 use App\Models\Scheduling\ScheduleSession;
 use App\Services\Academic\ClassScheduleService;
 use App\Services\Academic\MeetingLocator;
@@ -65,11 +66,18 @@ class MyClassController extends Controller
                 ->keyBy(fn (RoomBlock $block): string => "{$block->source_id}|{$block->start_at->format('Y-m-d H:i:s')}")
             : collect();
 
+        $scheduleCheckins = RoomCheckin::query()
+            ->where('source_type', 'schedule')
+            ->whereDate('occurrence_date', $date->toDateString())
+            ->with('submitter')
+            ->get()
+            ->keyBy('schedule_session_id');
+
         return view('keti.my-class', [
             'classGroup' => $classGroup,
             'date' => $date,
             'days' => collect(config('sicma.scheduler.days'))->map(fn (int $day): CarbonImmutable => $weekStart->addDays($day - 1)),
-            'meetings' => $schedules->sessionsFor($classGroup, $date)->map(function (ScheduleSession $session) use ($date, $now, $locator, $scheduleBlocks): array {
+            'meetings' => $schedules->sessionsFor($classGroup, $date)->map(function (ScheduleSession $session) use ($date, $now, $locator, $scheduleBlocks, $scheduleCheckins): array {
                 $session->loadMissing(['lecturers', 'participants', 'room.building']);
                 $start = $date->addMinutes($session->start_minute);
                 $scheduledEnd = $date->addMinutes($session->end_minute);
@@ -85,6 +93,13 @@ class MyClassController extends Controller
                     && $reschedule->effectiveStart()->equalTo($start);
 
                 $finishedEarly = $session->blocksRoom() && $reschedule === null && $blockEnd->lessThan($scheduledEnd);
+                $checkin = $session->blocksRoom() ? $scheduleCheckins->get($session->id) : null;
+                $canCheckIn = $session->blocksRoom()
+                    && $reschedule === null
+                    && $block !== null
+                    && $block->is_active
+                    && $now->greaterThanOrEqualTo($start->subMinutes((int) config('sicma.checkin.schedule_open_minutes_before', 15)))
+                    && $now->lessThan($blockEnd);
 
                 $rotation = $session->blocksRoom() ? $locator->rotationLecturerIds($session, $start) : null;
                 $defaultLecturers = $session->blocksRoom() ? $locator->defaultLecturerIds($session, $start)->all() : [];
@@ -96,6 +111,8 @@ class MyClassController extends Controller
                     'actualEnd' => $blockEnd,
                     'finishedEarly' => $finishedEarly,
                     'reschedule' => $reschedule,
+                    'checkin' => $checkin,
+                    'canCheckIn' => $canCheckIn,
                     'canRestoreOnline' => $sameSlotOnline && $start->greaterThan($now),
                     'team' => $session->lecturers->map(fn ($lecturer): array => [
                         'id' => $lecturer->id,

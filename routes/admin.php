@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\NotificationController;
 use App\Http\Controllers\Admin\ProfileController;
 use App\Http\Controllers\Admin\ReservationController;
 use App\Http\Controllers\Admin\RoomController;
+use App\Http\Controllers\Admin\RoomMonitoringController;
 use App\Http\Controllers\Admin\ScheduleController;
 use App\Http\Controllers\Admin\SchedulerController;
 use App\Http\Controllers\Admin\TeachingAssignmentController;
@@ -47,6 +48,11 @@ Route::post('/reservasi/{reservation}/batal', [ReservationController::class, 'ca
 
 Route::get('/log-pemakaian', [UsageLogController::class, 'index'])->name('usage-logs.index');
 Route::get('/log-pemakaian/unduh', [UsageLogController::class, 'export'])->name('usage-logs.export');
+
+Route::get('/monitoring-ruang', [RoomMonitoringController::class, 'index'])->name('monitoring.index');
+Route::get('/monitoring-ruang/bukti/{checkin}/foto', [RoomMonitoringController::class, 'photo'])->name('monitoring.photo');
+Route::post('/monitoring-ruang/bukti/{checkin}/tinjau', [RoomMonitoringController::class, 'review'])->name('monitoring.review');
+Route::post('/monitoring-ruang/blok/{block}/bebaskan', [RoomMonitoringController::class, 'releaseBlock'])->name('monitoring.release');
 
 Route::get('/akun-keti', [KetiAccountController::class, 'index'])->name('keti-accounts.index');
 Route::post('/akun-keti/batch-setujui', [KetiAccountController::class, 'batchApprove'])->name('keti-accounts.batch-approve');

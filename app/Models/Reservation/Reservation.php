@@ -8,6 +8,7 @@ use App\Models\Academic\ClassGroup;
 use App\Models\Academic\SessionReschedule;
 use App\Models\Room\Room;
 use App\Models\Room\RoomBlock;
+use App\Models\Room\RoomCheckin;
 use App\Models\User\User;
 use Database\Factories\ReservationFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -92,5 +93,13 @@ class Reservation extends Model
     public function block(): HasOne
     {
         return $this->hasOne(RoomBlock::class, 'source_id')->where('source_type', RoomBlockSource::Reservation);
+    }
+
+    /**
+     * @return HasOne<RoomCheckin, $this>
+     */
+    public function checkin(): HasOne
+    {
+        return $this->hasOne(RoomCheckin::class, 'reservation_id');
     }
 }

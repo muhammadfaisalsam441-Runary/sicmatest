@@ -4,6 +4,7 @@
  * di sini lalu pakai di Blade dengan <i data-lucide="nama-ikon"></i> (nama kebab-case).
  */
 export {
+    Activity,
     Archive,
     ArrowDown,
     ArrowLeft,
@@ -17,6 +18,7 @@ export {
     CalendarCheck,
     CalendarDays,
     CalendarX,
+    Camera,
     ChartColumnIncreasing,
     ChartNoAxesColumn,
     Check,
@@ -39,11 +41,13 @@ export {
     EyeOff,
     FileSpreadsheet,
     Filter,
+    Flag,
     Funnel,
     Globe,
     GraduationCap,
     Heart,
     History,
+    Image,
     Info,
     Layers,
     LayoutGrid,

@@ -31,6 +31,11 @@
     <div class="flex flex-col gap-6"
          @if ($status->isActive()) x-data="statusPolling({ url: @js(route('keti.reservations.status', $reservation)), interval: {{ (int) config('sicma.polling_seconds') * 1000 }}, version: {{ $reservation->lock_version }}, status: @js($status->value) })" @endif>
         <x-page-header :title="$title" :subtitle="$subtitle" />
+        @if ($errors->has('photo') || $errors->has('note'))
+            <x-info-box title="Check-in foto belum berhasil" variant="danger" role="alert">
+                <p>{{ $errors->first('photo') ?: $errors->first('note') }}</p>
+            </x-info-box>
+        @endif
         @if ($reschedule)
             <x-info-box :title="'Kuliah Pengganti: '.$reschedule->session_title">
                 <p>Dipindah dari {{ Wita::dayName($reschedule->original_start_at) }}, {{ Wita::longDate($reschedule->original_start_at) }} • {{ Wita::range($reschedule->original_start_at, $reschedule->original_end_at) }} • {{ $reschedule->originalRoom->name }}</p>
@@ -93,16 +98,36 @@
                             <span>Kegiatan: {{ $reservation->purpose }}</span>
                         </p>
                     </div>
+                    @if (in_array($status, [ReservationStatus::InUse, ReservationStatus::Finished], true) && $reservation->checkin)
+                        @php
+                            $checkin = $reservation->checkin;
+                        @endphp
+                        <div class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-border bg-page px-3.5 py-3">
+                            <div class="flex min-w-0 flex-col gap-1">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                                        <i data-lucide="camera" aria-hidden="true" class="size-3.5 shrink-0 text-primary"></i>
+                                        <span>Bukti foto check-in • {{ Wita::clock($checkin->checked_in_at) }}</span>
+                                    </span>
+                                    <x-status-badge :variant="$checkin->verification_status->badgeVariant()">{{ $checkin->verification_status->label() }}</x-status-badge>
+                                </div>
+                                @if ($checkin->submitter)
+                                    <p class="text-xs text-muted">Diunggah oleh {{ $checkin->submitter->name }}</p>
+                                @endif
+                                @if ($checkin->review_note)
+                                    <p class="text-xs text-danger">Catatan tinjauan: {{ $checkin->review_note }}</p>
+                                @endif
+                            </div>
+                            <x-button size="sm" type="button" variant="soft" icon="image" class="min-h-10 w-full sm:min-h-0 sm:w-auto" x-data="" x-on:click="$dispatch('open-modal', 'bukti-checkin-foto')">Lihat Foto</x-button>
+                        </div>
+                    @endif
                     <hr class="border-border">
 
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         @if ($status === ReservationStatus::Booked && $canManage)
                             @unless ($academicBookingBlocked)
                                 @if ($canCheckIn ?? false)
-                                    <form method="POST" action="{{ route('keti.reservations.start', $reservation) }}">
-                                        @csrf
-                                        <x-button type="submit" class="min-h-11 w-full">Mulai gunakan</x-button>
-                                    </form>
+                                    <x-button type="button" icon="camera" class="min-h-11 w-full" x-data="" x-on:click="$dispatch('open-modal', 'mulai-gunakan-foto')">Mulai gunakan</x-button>
                                 @else
                                     <x-button disabled class="min-h-11 w-full" title="Jendela check-in belum dibuka atau sudah lewat">Mulai gunakan</x-button>
                                 @endif
@@ -179,6 +204,86 @@
 @endsection
 
 @push('dialogs')
+    @if ($status === ReservationStatus::Booked && $canManage && ! $academicBookingBlocked && ($canCheckIn ?? false))
+        <x-modal name="mulai-gunakan-foto" title="Check-in Foto Ruangan" width="max-w-md" :show="$errors->has('photo') || $errors->has('note')">
+            <form method="POST" action="{{ route('keti.reservations.start', $reservation) }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput()" class="flex flex-col gap-4">
+                @csrf
+                <p class="text-sm text-muted">Ambil atau unggah foto kondisi ruangan <strong class="text-ink">{{ $room->name }}</strong> untuk memulai penggunaan.</p>
+
+                <div class="flex flex-col gap-2">
+                    <label for="reservation-checkin-photo" class="text-sm font-medium text-ink">
+                        Foto ruangan @if (config('sicma.checkin.require_photo_for_reservation', true))<span class="text-danger" aria-hidden="true">*</span>@endif
+                    </label>
+                    <input x-ref="input"
+                           id="reservation-checkin-photo"
+                           type="file"
+                           name="photo"
+                           accept="image/*"
+                           capture="environment"
+                           @if (config('sicma.checkin.require_photo_for_reservation', true)) required @endif
+                           @change="onFileChange($event)"
+                           class="block w-full rounded-control border border-muted/75 bg-surface px-3 py-2.5 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary-soft/80">
+                    <p class="text-xs text-muted">Format JPG, PNG, atau WebP • Maksimal {{ number_format((int) config('sicma.checkin.max_photo_kb', 5120) / 1024, 0) }} MB.</p>
+                    @error('photo')
+                        <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div x-show="previewUrl" x-cloak class="flex flex-col gap-2 rounded-control border border-border bg-page p-3">
+                    <img :src="previewUrl" alt="Pratinjau foto check-in" class="max-h-56 w-full rounded-control object-contain">
+                    <div class="flex items-center justify-between gap-2 text-xs text-muted">
+                        <div class="min-w-0">
+                            <p class="truncate font-medium text-ink" x-text="fileName"></p>
+                            <p x-text="compressing ? 'Mengompresi foto...' : compressedLabel"></p>
+                        </div>
+                        <button type="button" x-on:click="clear()" class="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-danger hover:bg-danger-soft">
+                            <i data-lucide="trash-2" aria-hidden="true" class="size-3.5"></i>
+                            <span>Hapus</span>
+                        </button>
+                    </div>
+                </div>
+
+                <x-field label="Catatan (opsional)" name="note" for="reservation-checkin-note">
+                    <x-input id="reservation-checkin-note" type="text" name="note" maxlength="255" placeholder="Contoh: Ruang bersih, proyektor siap dipakai" />
+                </x-field>
+
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <x-button type="button" variant="secondary" class="min-h-11 w-full" x-on:click="$dispatch('close-modal', 'mulai-gunakan-foto')">Batal</x-button>
+                    <x-button type="submit" icon="camera" class="min-h-11 w-full" x-bind:disabled="compressing">Mulai gunakan &amp; Kirim Foto</x-button>
+                </div>
+            </form>
+        </x-modal>
+    @endif
+    @if (in_array($status, [ReservationStatus::InUse, ReservationStatus::Finished], true) && $reservation->checkin)
+        @php
+            $checkin = $reservation->checkin;
+        @endphp
+        <x-modal name="bukti-checkin-foto" title="Bukti Foto Check-in" width="max-w-lg">
+            <div class="flex flex-col gap-4">
+                <img src="{{ route('keti.checkins.photo', $checkin) }}"
+                     alt="Bukti foto check-in {{ $room->name }}"
+                     class="max-h-[60dvh] w-full rounded-control border border-border bg-page object-contain">
+                <div class="flex flex-col gap-1.5 rounded-control bg-page p-3.5 text-xs text-muted">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-semibold text-ink">{{ $room->name }} • {{ Wita::stamp($checkin->checked_in_at) }}</span>
+                        <x-status-badge :variant="$checkin->verification_status->badgeVariant()">{{ $checkin->verification_status->label() }}</x-status-badge>
+                    </div>
+                    @if ($checkin->submitter)
+                        <p>Diunggah oleh: <strong class="text-ink">{{ $checkin->submitter->name }}</strong></p>
+                    @endif
+                    @if ($checkin->note)
+                        <p>Catatan: <span class="text-ink">{{ $checkin->note }}</span></p>
+                    @endif
+                    @if ($checkin->review_note)
+                        <p class="text-danger">Catatan tinjauan: {{ $checkin->review_note }}</p>
+                    @endif
+                </div>
+                <div class="flex justify-end">
+                    <x-button type="button" variant="secondary" class="min-h-11 w-full sm:min-h-0 sm:w-auto" x-on:click="$dispatch('close-modal', 'bukti-checkin-foto')">Tutup</x-button>
+                </div>
+            </div>
+        </x-modal>
+    @endif
     @if ($status === ReservationStatus::Booked && $reschedule)
         <x-confirm-dialog name="batal-pesanan" title="Batalkan pemindahan {{ $reschedule->session_title }}?"
                           message="Pertemuan kembali ke {{ Wita::date($reschedule->original_start_at) }}, {{ Wita::range($reschedule->original_start_at, $reschedule->original_end_at) }} di {{ $reschedule->originalRoom->name }}."

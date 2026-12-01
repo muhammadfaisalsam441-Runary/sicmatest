@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Keti\ActivityController;
+use App\Http\Controllers\Keti\CheckinController;
 use App\Http\Controllers\Keti\FavoriteController;
 use App\Http\Controllers\Keti\MeetingRescheduleController;
 use App\Http\Controllers\Keti\MyClassController;
@@ -30,6 +31,8 @@ Route::post('/my-class/pindahkan', [MeetingRescheduleController::class, 'store']
 Route::post('/my-class/online', [MeetingRescheduleController::class, 'storeOnline'])->middleware('throttle:20,1')->name('meetings.online.store');
 Route::post('/my-class/online/{reschedule}/batal', [MeetingRescheduleController::class, 'cancelOnline'])->middleware('throttle:20,1')->name('meetings.online.cancel');
 Route::post('/my-class/selesai', [MeetingRescheduleController::class, 'finishEarly'])->middleware('throttle:20,1')->name('meetings.finish');
+Route::post('/my-class/check-in', [CheckinController::class, 'storeSchedule'])->middleware('throttle:20,1')->name('my-class.checkin');
+Route::get('/check-in/{checkin}/foto', [CheckinController::class, 'photo'])->name('checkins.photo');
 
 Route::get('/ruangan', [RoomController::class, 'index'])->name('rooms.index');
 Route::get('/ruangan/{room}', [RoomController::class, 'show'])->name('rooms.show');

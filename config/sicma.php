@@ -47,6 +47,14 @@ return [
         'extend_minutes' => 30, // desain: "+30 menit"
     ],
 
+    'checkin' => [
+        'require_photo_for_reservation' => true,
+        'max_photo_kb' => 5120,
+        'schedule_open_minutes_before' => 15,
+        'schedule_grace_minutes' => 15,
+        'retention_days' => 60,
+    ],
+
     'privacy' => [
         // Keterlihatan nama pemesan kelas lain di Aktivitas Portal Keti. BELUM DITETAPKAN (keputusan K).
         'show_booker_name_to_keti' => false,

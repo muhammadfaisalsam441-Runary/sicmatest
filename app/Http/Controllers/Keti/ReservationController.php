@@ -6,6 +6,7 @@ use App\Enums\ReservationStatus;
 use App\Exceptions\DomainException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Keti\ReportIssueRequest;
+use App\Http\Requests\Keti\StartReservationRequest;
 use App\Http\Requests\Keti\StoreReservationRequest;
 use App\Models\Reservation\Reservation;
 use App\Models\Room\Room;
@@ -114,7 +115,7 @@ class ReservationController extends Controller
     public function show(Request $request, Reservation $reservation): View
     {
         Gate::authorize('view', $reservation);
-        $reservation->load(['room.building', 'classGroup', 'creator', 'sessionReschedule.lecturers', 'sessionReschedule.originalRoom']);
+        $reservation->load(['room.building', 'classGroup', 'creator', 'checkin.submitter', 'sessionReschedule.lecturers', 'sessionReschedule.originalRoom']);
 
         $now = CarbonImmutable::now();
         $opensAt = CarbonImmutable::instance($reservation->start_at)->subMinutes((int) config('sicma.reservation.checkin_open_minutes_before'));
@@ -144,10 +145,14 @@ class ReservationController extends Controller
         ]);
     }
 
-    public function start(Request $request, Reservation $reservation): RedirectResponse
+    public function start(StartReservationRequest $request, Reservation $reservation): RedirectResponse
     {
-        Gate::authorize('manage', $reservation);
-        $this->reservations->start($reservation, $request->user());
+        $this->reservations->start(
+            $reservation,
+            $request->user(),
+            $request->file('photo'),
+            $request->validated('note'),
+        );
 
         return redirect()->route('keti.reservations.show', $reservation)
             ->with('toast', ['type' => 'success', 'title' => 'Penggunaan dimulai', 'message' => 'Waktu pemakaianmu mulai tercatat.']);

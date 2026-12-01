@@ -6,12 +6,15 @@ use App\Models\Academic\ClassGroup;
 use App\Models\Reservation\Reservation;
 use App\Models\Room\Building;
 use App\Models\Room\Room;
+use App\Models\Room\RoomCheckin;
 use App\Models\Room\RoomClosure;
 use App\Models\Scheduling\ScheduleSession;
 use App\Models\User\AppNotification;
 use App\Models\User\User;
 use App\Services\Room\ReservationService;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 
 beforeEach(function () {
     $this->withoutVite();
@@ -155,12 +158,19 @@ test('kelas yang sudah punya pesanan di jam itu tidak ditawari ruang lain', func
 });
 
 test('alur Dipesan → Mulai gunakan → Selesai menggunakan', function () {
+    Storage::fake('local');
     $room = Room::factory()->create(['name' => 'AE 107']);
     $this->actingAs($this->keti)->post(route('keti.reservations.store'), bookingPayload($room));
     $reservation = Reservation::query()->sole();
 
     $this->actingAs($this->keti)->get(route('keti.reservations.show', $reservation))->assertSee('Ruangan berhasil dipesan')->assertSee('Mulai gunakan');
-    $this->actingAs($this->keti)->post(route('keti.reservations.start', $reservation))->assertRedirect(route('keti.reservations.show', $reservation));
+    $this->actingAs($this->keti)->post(route('keti.reservations.start', $reservation), [
+        'photo' => UploadedFile::fake()->image('ruangan.jpg', 800, 600),
+    ])->assertRedirect(route('keti.reservations.show', $reservation));
+
+    $checkin = RoomCheckin::query()->where('reservation_id', $reservation->id)->sole();
+    Storage::disk('local')->assertExists($checkin->photo_path);
+
     $this->actingAs($this->keti)->get(route('keti.reservations.show', $reservation))->assertSee('Sedang menggunakan ruangan')->assertSee('Sisa waktu penggunaan');
 
     $this->travel(20)->minutes();

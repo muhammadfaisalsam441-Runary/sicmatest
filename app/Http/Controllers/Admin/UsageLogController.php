@@ -77,7 +77,7 @@ class UsageLogController extends Controller
     private function query(Request $request, CarbonImmutable $date): Builder
     {
         return Reservation::query()
-            ->with(['room', 'classGroup', 'creator'])
+            ->with(['room', 'classGroup', 'creator', 'checkin'])
             ->whereNotNull('actual_start_at')
             ->whereIn('status', [ReservationStatus::InUse, ReservationStatus::Finished])
             ->whereBetween('actual_start_at', [$date->startOfDay(), $date->endOfDay()])

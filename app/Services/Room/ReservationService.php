@@ -23,8 +23,11 @@ use App\Support\Wita;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * Siklus hidup reservasi: create (siapa cepat dia dapat), start, finish, cancel.
@@ -44,6 +47,7 @@ class ReservationService
         private AuditLogger $audit,
         private NotificationService $notifications,
         private MeetingLocator $meetings,
+        private ?RoomCheckinService $checkins = null,
     ) {}
 
     /**
@@ -178,42 +182,57 @@ class ReservationService
     /**
      * Mulai gunakan: Dipesan → Digunakan dalam jendela check-in. Menekan dua kali tidak mengubah waktu mulai.
      */
-    public function start(Reservation $reservation, User $actor): Reservation
+    public function start(Reservation $reservation, User $actor, ?UploadedFile $photo = null, ?string $note = null): Reservation
     {
-        return DB::transaction(function () use ($reservation): Reservation {
-            $reservation = Reservation::query()->whereKey($reservation->id)->lockForUpdate()->firstOrFail();
+        $storedCheckin = null;
 
-            if ($reservation->status === ReservationStatus::InUse) {
+        try {
+            return DB::transaction(function () use ($reservation, $actor, $photo, $note, &$storedCheckin): Reservation {
+                $reservation = Reservation::query()->whereKey($reservation->id)->lockForUpdate()->firstOrFail();
+
+                if ($reservation->status === ReservationStatus::InUse) {
+                    return $reservation;
+                }
+
+                $this->assertTransition($reservation, ReservationStatus::Booked, ReservationStatus::InUse);
+                $this->assertAcademicBookingDay($reservation->purpose, $reservation->start_at);
+
+                $now = CarbonImmutable::now();
+                $opensAt = CarbonImmutable::instance($reservation->start_at)->subMinutes((int) config('sicma.reservation.checkin_open_minutes_before'));
+                $closesAt = CarbonImmutable::instance($reservation->start_at)->addMinutes((int) config('sicma.reservation.checkin_grace_minutes'));
+
+                if ($now->lessThan($opensAt) || $now->greaterThan($closesAt) || $now->greaterThanOrEqualTo($reservation->end_at)) {
+                    throw new DomainException('CHECKIN_WINDOW_CLOSED', 'Mulai gunakan hanya bisa ditekan '.Wita::clock($opensAt, false).'–'.Wita::clock($closesAt->min($reservation->end_at)).'.', [
+                        'opens_at' => $opensAt->toIso8601String(),
+                        'closes_at' => $closesAt->toIso8601String(),
+                    ]);
+                }
+
+                $before = $reservation->only(['status', 'actual_start_at']);
+                $reservation->forceFill([
+                    'status' => ReservationStatus::InUse,
+                    'actual_start_at' => $now,
+                    'lock_version' => $reservation->lock_version + 1,
+                ])->save();
+
+                if ($photo !== null) {
+                    $storedCheckin = ($this->checkins ?? app(RoomCheckinService::class))
+                        ->recordForReservation($reservation, $actor, $photo, $note);
+                }
+
+                AvailabilityCache::bust();
+
+                $this->audit->log('reservation.started', $reservation, $before, $reservation->only(['status', 'actual_start_at']));
+
                 return $reservation;
+            });
+        } catch (Throwable $exception) {
+            if ($storedCheckin !== null) {
+                Storage::disk('local')->delete($storedCheckin->photo_path);
             }
 
-            $this->assertTransition($reservation, ReservationStatus::Booked, ReservationStatus::InUse);
-            $this->assertAcademicBookingDay($reservation->purpose, $reservation->start_at);
-
-            $now = CarbonImmutable::now();
-            $opensAt = CarbonImmutable::instance($reservation->start_at)->subMinutes((int) config('sicma.reservation.checkin_open_minutes_before'));
-            $closesAt = CarbonImmutable::instance($reservation->start_at)->addMinutes((int) config('sicma.reservation.checkin_grace_minutes'));
-
-            if ($now->lessThan($opensAt) || $now->greaterThan($closesAt) || $now->greaterThanOrEqualTo($reservation->end_at)) {
-                throw new DomainException('CHECKIN_WINDOW_CLOSED', 'Mulai gunakan hanya bisa ditekan '.Wita::clock($opensAt, false).'–'.Wita::clock($closesAt->min($reservation->end_at)).'.', [
-                    'opens_at' => $opensAt->toIso8601String(),
-                    'closes_at' => $closesAt->toIso8601String(),
-                ]);
-            }
-
-            $before = $reservation->only(['status', 'actual_start_at']);
-            $reservation->forceFill([
-                'status' => ReservationStatus::InUse,
-                'actual_start_at' => $now,
-                'lock_version' => $reservation->lock_version + 1,
-            ])->save();
-
-            AvailabilityCache::bust();
-
-            $this->audit->log('reservation.started', $reservation, $before, $reservation->only(['status', 'actual_start_at']));
-
-            return $reservation;
-        });
+            throw $exception;
+        }
     }
 
     /**

@@ -1,3 +1,4 @@
+@use('App\Enums\CheckinVerificationStatus')
 @use('App\Support\Wita')
 @use('Carbon\CarbonImmutable')
 @extends('layouts.keti')
@@ -133,6 +134,35 @@
                             <div class="rounded-control border border-border bg-page px-3 py-2 text-xs text-ink">Diselesaikan pukul {{ Wita::clock($meeting['actualEnd'], false) }} • Ruang {{ $session->room?->name }} dilepas untuk kelas lain</div>
                         @endif
 
+                        @if ($meeting['checkin'])
+                            @php
+                                $checkin = $meeting['checkin'];
+                                $isFlagged = $checkin->verification_status === CheckinVerificationStatus::Flagged;
+                            @endphp
+                            <div @class([
+                                'flex flex-wrap items-center justify-between gap-2 rounded-control border px-3 py-2 text-xs',
+                                'border-danger/30 bg-danger-soft text-danger' => $isFlagged,
+                                'border-success/30 bg-success-soft text-success' => ! $isFlagged,
+                            ])>
+                                <div class="flex min-w-0 flex-col gap-0.5">
+                                    <span class="inline-flex items-center gap-1.5 font-semibold">
+                                        <i data-lucide="{{ $isFlagged ? 'flag' : 'circle-check' }}" aria-hidden="true" class="size-3.5 shrink-0"></i>
+                                        <span>{{ $isFlagged ? 'Foto Ditandai' : 'Terverifikasi Foto' }} • {{ Wita::time($checkin->checked_in_at) }}</span>
+                                    </span>
+                                    @if ($checkin->review_note)
+                                        <span class="text-[11px] opacity-90">{{ $checkin->review_note }}</span>
+                                    @endif
+                                </div>
+                                <button type="button"
+                                        x-data=""
+                                        x-on:click="$dispatch('open-modal', 'view-checkin-{{ $checkin->id }}')"
+                                        class="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-control bg-surface px-2.5 py-1 text-xs font-semibold text-ink ring-1 ring-border transition hover:bg-page focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                                    <i data-lucide="image" aria-hidden="true" class="size-3.5 shrink-0 text-primary"></i>
+                                    <span>Lihat Foto</span>
+                                </button>
+                            </div>
+                        @endif
+
                         <div class="flex flex-col gap-1 text-xs text-muted">
                             <p class="flex items-start gap-1.5">
                                 <i data-lucide="user" aria-hidden="true" class="mt-0.5 size-3.5 shrink-0"></i>
@@ -147,6 +177,9 @@
                         </div>
 
                         <div class="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-3">
+                            @if ($meeting['canCheckIn'] && ($meeting['checkin'] === null || $meeting['checkin']->verification_status === CheckinVerificationStatus::Flagged))
+                                <x-button size="sm" type="button" variant="primary" icon="camera" class="min-h-11 min-w-[8.5rem] flex-1 sm:min-h-0 sm:min-w-0 sm:flex-none" x-data="" x-on:click="$dispatch('open-modal', 'checkin-session-{{ $session->id }}')">{{ $meeting['checkin'] ? 'Kirim Ulang Foto' : 'Check-in Foto' }}</x-button>
+                            @endif
                             @if ($replacement)
                                 <x-button size="sm" variant="soft" :href="route('keti.reservations.show', $replacement)" class="min-h-11 min-w-[8.5rem] flex-1 sm:min-h-0 sm:min-w-0 sm:flex-none">Lihat pengganti</x-button>
                             @elseif ($movedOnline)
@@ -170,6 +203,90 @@
                             @endif
                         </div>
                     </x-card>
+
+                    @if ($meeting['canCheckIn'] && ($meeting['checkin'] === null || $meeting['checkin']->verification_status === CheckinVerificationStatus::Flagged))
+                        <x-modal name="checkin-session-{{ $session->id }}" title="Check-in Foto Kelas" width="max-w-md">
+                            <form method="POST" action="{{ route('keti.my-class.checkin') }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput()" class="flex flex-col gap-4">
+                                @csrf
+                                <input type="hidden" name="session_id" value="{{ $session->id }}">
+                                <input type="hidden" name="original_date" value="{{ $date->toDateString() }}">
+
+                                <p class="text-sm text-muted">
+                                    Unggah foto kehadiran kelas untuk <strong class="text-ink">{{ $session->title }}</strong> di <strong class="text-ink">{{ $session->room?->name }}</strong> ({{ Wita::minutes($session->start_minute) }}–{{ Wita::minutes($session->end_minute) }} WITA).
+                                </p>
+
+                                <div class="flex flex-col gap-2">
+                                    <label for="checkin-photo-{{ $session->id }}" class="text-sm font-medium text-ink">
+                                        Foto ruangan <span class="text-danger" aria-hidden="true">*</span>
+                                    </label>
+                                    <input x-ref="input"
+                                           id="checkin-photo-{{ $session->id }}"
+                                           type="file"
+                                           name="photo"
+                                           accept="image/*"
+                                           capture="environment"
+                                           required
+                                           @change="onFileChange($event)"
+                                           class="block w-full rounded-control border border-muted/75 bg-surface px-3 py-2.5 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary-soft/80">
+                                    <p class="text-xs text-muted">Format JPG, PNG, atau WebP • Maksimal {{ number_format((int) config('sicma.checkin.max_photo_kb', 5120) / 1024, 0) }} MB.</p>
+                                </div>
+
+                                <div x-show="previewUrl" x-cloak class="flex flex-col gap-2 rounded-control border border-border bg-page p-3">
+                                    <img :src="previewUrl" alt="Pratinjau foto check-in" class="max-h-56 w-full rounded-control object-contain">
+                                    <div class="flex items-center justify-between gap-2 text-xs text-muted">
+                                        <div class="min-w-0">
+                                            <p class="truncate font-medium text-ink" x-text="fileName"></p>
+                                            <p x-text="compressing ? 'Mengompresi foto...' : compressedLabel"></p>
+                                        </div>
+                                        <button type="button" x-on:click="clear()" class="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-danger hover:bg-danger-soft">
+                                            <i data-lucide="trash-2" aria-hidden="true" class="size-3.5"></i>
+                                            <span>Hapus</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <x-field label="Catatan (opsional)" :name="'checkin-note-'.$session->id" error-key="note">
+                                    <x-input :id="'checkin-note-'.$session->id" type="text" name="note" maxlength="255" placeholder="Contoh: Perkuliahan dimulai tepat waktu" />
+                                </x-field>
+
+                                <div class="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:flex-wrap sm:justify-end">
+                                    <x-button type="button" variant="secondary" class="min-h-11 w-full sm:min-h-0 sm:w-auto" x-on:click="$dispatch('close-modal', 'checkin-session-{{ $session->id }}')">Batal</x-button>
+                                    <x-button type="submit" icon="camera" class="min-h-11 w-full sm:min-h-0 sm:w-auto" x-bind:disabled="compressing">Kirim Check-in Foto</x-button>
+                                </div>
+                            </form>
+                        </x-modal>
+                    @endif
+
+                    @if ($meeting['checkin'])
+                        @php
+                            $checkin = $meeting['checkin'];
+                        @endphp
+                        <x-modal name="view-checkin-{{ $checkin->id }}" title="Bukti Foto Check-in" width="max-w-lg">
+                            <div class="flex flex-col gap-4">
+                                <img src="{{ route('keti.checkins.photo', $checkin) }}"
+                                     alt="Bukti foto check-in {{ $session->title }}"
+                                     class="max-h-[60dvh] w-full rounded-control border border-border bg-page object-contain">
+                                <div class="flex flex-col gap-1.5 rounded-control bg-page p-3.5 text-xs text-muted">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <span class="font-semibold text-ink">{{ $session->room?->name }} • {{ Wita::stamp($checkin->checked_in_at) }}</span>
+                                        <x-status-badge :variant="$checkin->verification_status->badgeVariant()">{{ $checkin->verification_status->label() }}</x-status-badge>
+                                    </div>
+                                    @if ($checkin->submitter)
+                                        <p>Diunggah oleh: <strong class="text-ink">{{ $checkin->submitter->name }}</strong></p>
+                                    @endif
+                                    @if ($checkin->note)
+                                        <p>Catatan: <span class="text-ink">{{ $checkin->note }}</span></p>
+                                    @endif
+                                    @if ($checkin->review_note)
+                                        <p class="text-danger">Catatan tinjauan: {{ $checkin->review_note }}</p>
+                                    @endif
+                                </div>
+                                <div class="flex justify-end">
+                                    <x-button type="button" variant="secondary" class="min-h-11 w-full sm:min-h-0 sm:w-auto" x-on:click="$dispatch('close-modal', 'view-checkin-{{ $checkin->id }}')">Tutup</x-button>
+                                </div>
+                            </div>
+                        </x-modal>
+                    @endif
 
                     @if ($meeting['status'] === 'ongoing' && $session->blocksRoom())
                         <x-modal name="finish-session-{{ $session->id }}" title="Selesaikan Perkuliahan Sekarang?">

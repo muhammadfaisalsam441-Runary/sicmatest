@@ -63,6 +63,7 @@
                             'Operasional & Pemantauan',
                             [
                                 ['Akun Keti', 'users', 'admin.keti-accounts.index', ['admin.keti-accounts.*']],
+                                ['Monitoring Ruang', 'camera', 'admin.monitoring.index', ['admin.monitoring.*']],
                                 ['Riwayat Reservasi', 'clipboard-list', 'admin.reservations.index', ['admin.reservations.*']],
                                 ['Log Pemakaian', 'clock', 'admin.usage-logs.index', ['admin.usage-logs.*']],
                             ],

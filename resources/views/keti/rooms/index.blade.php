@@ -9,6 +9,7 @@
     $activeFilterCount = (filled($filters['gedung'] ?? null) ? 1 : 0)
         + (filled($filters['lantai'] ?? null) ? 1 : 0)
         + (filled($filters['status'] ?? null) ? 1 : 0);
+    $hasActiveFilters = filled($filters['q'] ?? null) || $activeFilterCount > 0;
 @endphp
 
 @section('content')
@@ -23,6 +24,7 @@
                         <i data-lucide="search" aria-hidden="true" class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted"></i>
                         <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Cari nama ruangan"
                                autocorrect="off" autocapitalize="none" spellcheck="false"
+                               @input.debounce.400ms="$el.form.requestSubmit()"
                                class="min-h-11 w-full rounded-control border border-muted/60 py-2.5 pr-3 pl-10 text-base focus:border-primary focus:ring-2 focus:ring-primary/15 focus:outline-none sm:text-sm">
                     </label>
                     <button type="button"
@@ -66,13 +68,14 @@
                 <div id="keti-rooms-filters"
                      class="hidden grid-cols-2 gap-2.5 border-t border-border/70 pt-2.5 lg:contents lg:border-0 lg:pt-0"
                      :class="{ 'hidden': ! filtersOpen, 'grid': filtersOpen }">
-                    <x-select name="gedung" :options="$buildingOptions" :value="$filters['gedung'] ?? null" placeholder="Semua gedung" class="col-span-2 w-full sm:col-span-1 lg:w-44" aria-label="Gedung" />
-                    <x-select name="lantai" :options="$floorOptions" :value="$filters['lantai'] ?? null" placeholder="Semua lantai" class="w-full lg:w-36" aria-label="Lantai" />
-                    <x-select name="status" :options="$statusOptions" :value="$filters['status'] ?? null" placeholder="Semua status" class="w-full lg:w-36" aria-label="Status" />
-                    <div class="col-span-2 flex items-center gap-2 lg:col-auto lg:shrink-0">
-                        <x-button type="submit" class="min-h-11 flex-1 lg:flex-none">Terapkan</x-button>
-                        <x-button variant="secondary" :href="route('keti.rooms.index')" class="min-h-11 flex-1 lg:flex-none">Reset</x-button>
-                    </div>
+                    <x-select name="gedung" :options="$buildingOptions" :value="$filters['gedung'] ?? null" placeholder="Semua gedung" @change="$el.form.requestSubmit()" class="col-span-2 w-full sm:col-span-1 lg:w-44" aria-label="Gedung" />
+                    <x-select name="lantai" :options="$floorOptions" :value="$filters['lantai'] ?? null" placeholder="Semua lantai" @change="$el.form.requestSubmit()" class="w-full lg:w-36" aria-label="Lantai" />
+                    <x-select name="status" :options="$statusOptions" :value="$filters['status'] ?? null" placeholder="Semua status" @change="$el.form.requestSubmit()" class="w-full lg:w-36" aria-label="Status" />
+                    @if ($hasActiveFilters)
+                        <div class="col-span-2 flex items-center gap-2 lg:col-auto lg:shrink-0">
+                            <x-button variant="secondary" icon="rotate-ccw" :href="route('keti.rooms.index')" class="min-h-11 flex-1 lg:flex-none">Reset</x-button>
+                        </div>
+                    @endif
                 </div>
             </form>
         </search>

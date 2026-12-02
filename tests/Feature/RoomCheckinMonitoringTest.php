@@ -299,6 +299,8 @@ test('monitoring ruang admin menampilkan kuliah terjadwal dan reservasi, KPI aku
     $response = $this->actingAs($this->admin)
         ->get(route('admin.monitoring.index', ['tanggal' => '2026-11-04']))
         ->assertOk()
+        ->assertDontSee('>Terapkan<', false)
+        ->assertSee('@change="$el.form.requestSubmit()"', false)
         ->assertViewHas('summary', [
             'active_now' => 3,
             'checked_in' => 1,

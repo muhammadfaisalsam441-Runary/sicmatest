@@ -140,7 +140,6 @@
                     </select>
 
                     <div class="flex flex-wrap items-center gap-2">
-                        <x-button type="submit" size="sm">Terapkan</x-button>
                         <x-button size="sm" variant="secondary" icon="refresh-cw" :href="route('admin.monitoring.index', request()->query())">Segarkan</x-button>
                         @if ($roomId || $type || $statusFilter || ! $date->isToday())
                             <x-button size="sm" variant="secondary" icon="rotate-ccw" :href="route('admin.monitoring.index')" aria-label="Reset semua filter">Reset</x-button>

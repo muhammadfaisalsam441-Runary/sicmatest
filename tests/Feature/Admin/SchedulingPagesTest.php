@@ -121,7 +121,9 @@ test('masalah wajib menghalangi lanjut dan daftar temuan dapat difilter', functi
 
     $this->get(route('admin.drafts.inspect', [$draft, 'tingkat' => 'error', 'jenis' => 'SESSION_WITHOUT_TIME']))
         ->assertOk()->assertSee('Perlu diperbaiki')->assertSee('belum punya hari dan jam')
-        ->assertDontSee('Profil perlu dilengkapi')->assertDontSee('Lanjut ke Penetapan');
+        ->assertDontSee('Profil perlu dilengkapi')->assertDontSee('Lanjut ke Penetapan')
+        ->assertDontSee('>Terapkan<', false)
+        ->assertSee('@change="$el.form.requestSubmit()"', false);
 });
 
 test('peringatan tanpa masalah wajib tetap tersedia pada pemeriksaan dan penetapan', function () {

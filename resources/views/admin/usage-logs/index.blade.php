@@ -93,6 +93,7 @@
             <form method="GET" action="{{ route('admin.usage-logs.index') }}" class="flex flex-col gap-2.5">
                 <div class="flex flex-wrap items-center gap-2">
                     <select id="usage-room-filter" name="ruang" aria-label="Filter ruang"
+                            @change="$el.form.requestSubmit()"
                             class="w-full sm:w-48 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary shadow-2xs">
                         <option value="" @selected($roomId === null || $roomId === '')>Semua ruang</option>
                         @foreach ($rooms as $optionValue => $optionLabel)
@@ -101,6 +102,7 @@
                     </select>
 
                     <select id="usage-class-filter" name="kelas" aria-label="Filter kelas"
+                            @change="$el.form.requestSubmit()"
                             class="w-full sm:w-48 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary shadow-2xs">
                         <option value="" @selected($classGroupId === null || $classGroupId === '')>Semua kelas</option>
                         @foreach ($classGroups as $optionValue => $optionLabel)
@@ -112,12 +114,11 @@
                            aria-label="Tanggal log" @change="$el.form.requestSubmit()"
                            class="w-full sm:w-44 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary shadow-2xs">
 
-                    <div class="flex items-center gap-2">
-                        <x-button type="submit" size="sm">Terapkan</x-button>
-                        @if ($roomId || $classGroupId || ! $date->isToday())
+                    @if ($roomId || $classGroupId || ! $date->isToday())
+                        <div class="flex items-center gap-2">
                             <x-button size="sm" variant="secondary" icon="rotate-ccw" :href="route('admin.usage-logs.index')" aria-label="Reset semua filter">Reset</x-button>
-                        @endif
-                    </div>
+                        </div>
+                    @endif
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-2">

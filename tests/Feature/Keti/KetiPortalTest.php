@@ -56,6 +56,21 @@ test('semua halaman Portal Keti tampil untuk Keti yang disetujui', function (str
     ['keti.profile', 'Profil Pengguna'],
 ]);
 
+test('filter daftar ruangan Keti langsung menerapkan perubahan tanpa tombol Terapkan', function () {
+    $this->actingAs($this->keti)
+        ->get(route('keti.rooms.index'))
+        ->assertOk()
+        ->assertDontSee('>Terapkan<', false)
+        ->assertDontSee('>Reset<', false)
+        ->assertSee('@input.debounce.400ms="$el.form.requestSubmit()"', false)
+        ->assertSee('@change="$el.form.requestSubmit()"', false);
+
+    $this->get(route('keti.rooms.index', ['q' => 'AE']))
+        ->assertOk()
+        ->assertDontSee('>Terapkan<', false)
+        ->assertSee('Reset');
+});
+
 test('cari ruangan hanya menawarkan ruang yang bebas sepanjang durasi', function () {
     $free = Room::factory()->create(['name' => 'AE 107']);
     $soonBusy = Room::factory()->create(['name' => 'AE 101']);

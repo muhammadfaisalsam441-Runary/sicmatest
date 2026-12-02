@@ -150,7 +150,6 @@
                                 <option value="{{ $code }}" @selected(request('jenis') === $code)>{{ $label }}</option>
                             @endforeach
                         </select>
-                        <x-button type="submit" size="sm">Terapkan</x-button>
                         @if (request()->filled('tingkat') || request()->filled('jenis'))
                             <x-button variant="secondary" size="sm" :href="route('admin.drafts.inspect', [$version, 'tinjau' => $view])">Reset</x-button>
                         @endif

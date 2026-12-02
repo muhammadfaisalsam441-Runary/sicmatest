@@ -406,7 +406,20 @@ test('log pemakaian menampilkan waktu rencana dan aktual pada tanggal terpilih',
     Reservation::factory()->create(['purpose' => 'Belum dimulai', 'status' => ReservationStatus::Booked]);
 
     $this->actingAs($this->admin)
+        ->get(route('admin.usage-logs.index'))
+        ->assertOk()
+        ->assertDontSee('>Terapkan<', false)
+        ->assertDontSee('>Reset<', false)
+        ->assertSee('@change="$el.form.requestSubmit()"', false);
+
+    $this->get(route('admin.usage-logs.index', ['tanggal' => '2026-11-05']))
+        ->assertOk()
+        ->assertDontSee('>Terapkan<', false)
+        ->assertSee('Reset');
+
+    $this->actingAs($this->admin)
         ->get(route('admin.usage-logs.index', ['tanggal' => '2026-11-04']))
+        ->assertDontSee('>Terapkan<', false)
         ->assertSee('Diskusi kelas')
         ->assertSeeInOrder(['08:00–09:00', '08:05', '08:50'])
         ->assertDontSee('Belum dimulai');

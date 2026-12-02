@@ -216,7 +216,8 @@ test('portal publik dan halaman masuk merender latar belakang ambient serta tomb
         ->assertSee('Plus+Jakarta+Sans', false)
         ->assertSee('data-prefetch', false)
         ->assertSee('data-room-card', false)
-        ->assertSee('sicma-card-spotlight', false)
+        ->assertSee('sicma-card-rail', false)
+        ->assertDontSee('sicma-card-spotlight', false)
         ->assertSee('sicma-animated-btn', false)
         ->assertSee('sicma-animated-btn__circle', false)
         ->assertSee('data-toggle-bg-motion', false)
@@ -243,4 +244,21 @@ test('portal publik dan halaman masuk merender viewport safe-area serta tata let
     $login->assertSee('viewport-fit=cover', false)
         ->assertSee('min-h-dvh', false)
         ->assertSee('grid-cols-1 lg:grid-cols-[41%_1fr]', false);
+});
+
+test('kartu ruangan membedakan status tersedia dan digunakan dengan rel warna serta badge solid', function () {
+    Room::factory()->create(['name' => 'AE 107']);
+    $busy = Room::factory()->create(['name' => 'AE 103']);
+    scheduleBlock($busy, '2026-11-04 09:10', '2026-11-04 11:40');
+
+    $this->get(route('public.rooms'))
+        ->assertOk()
+        ->assertSee('AE 107')
+        ->assertSee('AE 103')
+        ->assertSee('data-status-tone="success"', false)
+        ->assertSee('data-status-tone="danger"', false)
+        ->assertSee('bg-success text-white', false)
+        ->assertSee('bg-danger text-white', false)
+        ->assertSee('sicma-card-rail', false)
+        ->assertDontSee('sicma-card-spotlight', false);
 });

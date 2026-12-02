@@ -755,27 +755,39 @@ body[data-portal="public"] > header {
 }
 
 /* ==========================================================================
-   Interactive Room Card Hover (Spotlight Border + Accent Sweep + Status Glow)
+   Room Card Status Contrast & Quiet Chrome (Unslop)
    ========================================================================== */
 
 .sicma-room-card {
-    --card-accent: var(--color-primary);
-    --card-accent-secondary: #0ea5e9;
-    --spot-x: -999px;
-    --spot-y: -999px;
+    --card-rail: var(--color-border);
     isolation: isolate;
     content-visibility: auto;
     contain-intrinsic-size: auto 240px;
+    transition:
+        border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sicma-room-card[data-status-tone="success"] {
-    --card-accent: var(--color-success);
-    --card-accent-secondary: #10b981;
+    --card-rail: var(--color-success);
+    background-color: var(--color-surface);
+    border-color: color-mix(in oklab, var(--color-success) 24%, var(--color-border));
+    box-shadow: 0 1px 2px rgb(16 34 60 / 0.06);
 }
 
 .sicma-room-card[data-status-tone="danger"] {
-    --card-accent: var(--color-danger);
-    --card-accent-secondary: #f97316;
+    --card-rail: var(--color-danger);
+    background-color: #f3f5f8;
+    border-color: #d7dde8;
+    box-shadow: none;
+}
+
+.sicma-room-card[data-status-tone="neutral"] {
+    --card-rail: #94a3b8;
+    background-color: #eff1f5;
+    border-color: var(--color-border);
+    opacity: 0.82;
 }
 
 .sicma-room-card > :not([aria-hidden="true"]) {
@@ -783,125 +795,29 @@ body[data-portal="public"] > header {
     z-index: 10;
 }
 
-.sicma-card-spotlight {
+.sicma-card-rail {
     position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    opacity: 0;
-    background: radial-gradient(
-        340px circle at var(--spot-x) var(--spot-y),
-        color-mix(in oklab, var(--card-accent) 8%, transparent) 0%,
-        color-mix(in oklab, var(--card-accent-secondary) 4%, transparent) 42%,
-        transparent 72%
-    );
-    transition: opacity 220ms ease-out;
-}
-
-.sicma-room-card::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 15;
-    border-radius: inherit;
-    padding: 1.5px;
-    pointer-events: none;
-    opacity: 0;
-    background: radial-gradient(
-        260px circle at var(--spot-x) var(--spot-y),
-        color-mix(in oklab, var(--card-accent) 78%, transparent) 0%,
-        color-mix(in oklab, var(--card-accent-secondary) 52%, transparent) 45%,
-        transparent 75%
-    );
-    -webkit-mask:
-        linear-gradient(#fff 0 0) content-box,
-        linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask:
-        linear-gradient(#fff 0 0) content-box,
-        linear-gradient(#fff 0 0);
-    mask-composite: exclude;
-    transition: opacity 220ms ease-out;
-}
-
-.sicma-card-accent {
-    position: absolute;
-    top: 0;
-    right: 0;
-    left: 0;
+    inset-block: 0;
+    inset-inline-start: 0;
     z-index: 20;
-    height: 2.5px;
+    width: 3px;
+    background-color: var(--card-rail, var(--color-border));
     pointer-events: none;
-    opacity: 0;
-    background: linear-gradient(
-        90deg,
-        transparent 0%,
-        var(--card-accent) 30%,
-        var(--card-accent-secondary) 70%,
-        transparent 100%
-    );
-    transform: scaleX(0);
-    transform-origin: center;
-    transition:
-        transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-        opacity 200ms ease-out;
 }
 
 .sicma-room-card:hover,
 .sicma-room-card:focus-within {
-    border-color: color-mix(in oklab, var(--card-accent) 28%, var(--color-border));
-    box-shadow:
-        0 10px 22px -10px color-mix(in oklab, var(--card-accent) 18%, transparent),
-        0 3px 8px -4px rgb(16 34 60 / 0.05);
+    border-color: color-mix(in oklab, var(--card-rail, var(--color-primary)) 45%, var(--color-border));
+    box-shadow: 0 4px 12px -4px rgb(16 34 60 / 0.09);
 }
 
-.sicma-room-card[data-spot-active="true"] .sicma-card-spotlight,
-.sicma-room-card[data-spot-active="true"]::before,
-.sicma-room-card:hover .sicma-card-spotlight,
-.sicma-room-card:hover::before {
-    opacity: 1;
-}
-
-.sicma-room-card:hover .sicma-card-accent,
-.sicma-room-card:focus-within .sicma-card-accent {
-    opacity: 1;
-    transform: scaleX(1);
-}
-
-.sicma-room-card:hover .sicma-card-agenda,
-.sicma-room-card:focus-within .sicma-card-agenda {
-    border-color: color-mix(in oklab, var(--card-accent) 22%, var(--color-border));
+.sicma-room-card[data-status-tone="danger"]:hover,
+.sicma-room-card[data-status-tone="danger"]:focus-within {
+    background-color: #f6f8fa;
 }
 
 .sicma-room-card:hover .sicma-card-title {
-    color: var(--card-accent);
-}
-
-.sicma-room-card:hover .sicma-card-pin {
-    color: var(--card-accent);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    .sicma-room-card.sicma-card-interactive:hover {
-        transform: translateY(-2px);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .sicma-room-card.sicma-card-interactive:hover {
-        transform: none;
-    }
-
-    .sicma-card-accent {
-        transform: scaleX(1);
-    }
-}
-
-@media (hover: none) and (pointer: coarse) {
-    .sicma-card-spotlight,
-    .sicma-room-card::before {
-        display: none;
-    }
+    color: var(--card-rail, var(--color-primary));
 }
 
 /* ==========================================================================

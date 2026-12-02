@@ -244,3 +244,19 @@ test('portal publik dan halaman masuk merender viewport safe-area serta tata let
         ->assertSee('min-h-dvh', false)
         ->assertSee('grid-cols-1 lg:grid-cols-[41%_1fr]', false);
 });
+
+test('tab Semua mengelompokkan ruang berdasarkan status saat tersedia lebih dari satu status', function () {
+    Room::factory()->create(['name' => 'AE 107']);
+    $busy = Room::factory()->create(['name' => 'AE 103']);
+    scheduleBlock($busy, '2026-11-04 09:00', '2026-11-04 12:00');
+
+    $this->get(route('public.rooms'))
+        ->assertOk()
+        ->assertSeeInOrder(['Tersedia sekarang', 'AE 107', 'Sedang digunakan', 'AE 103']);
+
+    $this->get(route('public.rooms', ['status' => 'tersedia']))
+        ->assertOk()
+        ->assertSee('AE 107')
+        ->assertDontSee('Tersedia sekarang')
+        ->assertDontSee('Sedang digunakan');
+});

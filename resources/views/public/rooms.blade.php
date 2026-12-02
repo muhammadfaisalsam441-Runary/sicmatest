@@ -71,14 +71,49 @@
                 <x-button variant="soft" :href="route('public.rooms')">Tampilkan semua ruangan</x-button>
             </x-empty-state>
         @else
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                @foreach ($rooms as $room)
-                    <x-room-card :name="$room['name']" :badge="$room['badge']" :location="$room['location']" :capacity="$room['capacity']" :facilities="$room['facilities'] ?? []"
-                                 :time-label="$room['time_label']" :time="$room['time']" :remaining="$room['remaining'] ?? null" :note="$room['note']"
-                                 :agenda-title="$room['agenda_title'] ?? null" :agenda-class="$room['agenda_class'] ?? null" :agenda-range="$room['agenda_range'] ?? null" :agenda-is-upcoming="$room['agenda_is_upcoming'] ?? false"
-                                 style="--stagger: {{ $loop->index }}" class="h-full" />
-                @endforeach
-            </div>
+            @php
+                $groupedRooms = collect($rooms)->groupBy('badge');
+                $statusSections = collect([
+                    ['badge' => 'Tersedia', 'label' => 'Tersedia sekarang', 'dot' => 'bg-success'],
+                    ['badge' => 'Digunakan', 'label' => 'Sedang digunakan', 'dot' => 'bg-danger'],
+                    ['badge' => 'Tutup', 'label' => 'Tutup', 'dot' => 'bg-muted/60'],
+                ])->filter(fn (array $section): bool => $groupedRooms->has($section['badge']))->values();
+                $useGroupedSections = $status === null && $statusSections->count() > 1;
+            @endphp
+
+            @if ($useGroupedSections)
+                <div class="flex flex-col gap-6">
+                    @foreach ($statusSections as $section)
+                        @php
+                            $sectionRooms = $groupedRooms->get($section['badge']);
+                        @endphp
+                        <section aria-label="{{ $section['label'] }}" @class(['flex flex-col gap-3', 'border-t border-border/80 pt-5' => ! $loop->first])>
+                            <div class="flex items-center gap-2 text-sm font-semibold text-ink">
+                                <span class="size-2 shrink-0 rounded-full {{ $section['dot'] }}" aria-hidden="true"></span>
+                                <h2>{{ $section['label'] }}</h2>
+                                <span class="text-xs font-medium text-muted tabular-nums">({{ $sectionRooms->count() }})</span>
+                            </div>
+                            <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                                @foreach ($sectionRooms as $room)
+                                    <x-room-card :name="$room['name']" :badge="$room['badge']" :location="$room['location']" :capacity="$room['capacity']" :facilities="$room['facilities'] ?? []"
+                                                 :time-label="$room['time_label']" :time="$room['time']" :remaining="$room['remaining'] ?? null" :note="$room['note']"
+                                                 :agenda-title="$room['agenda_title'] ?? null" :agenda-class="$room['agenda_class'] ?? null" :agenda-range="$room['agenda_range'] ?? null" :agenda-is-upcoming="$room['agenda_is_upcoming'] ?? false"
+                                                 style="--stagger: {{ $loop->index }}" class="h-full" />
+                                @endforeach
+                            </div>
+                        </section>
+                    @endforeach
+                </div>
+            @else
+                <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    @foreach ($rooms as $room)
+                        <x-room-card :name="$room['name']" :badge="$room['badge']" :location="$room['location']" :capacity="$room['capacity']" :facilities="$room['facilities'] ?? []"
+                                     :time-label="$room['time_label']" :time="$room['time']" :remaining="$room['remaining'] ?? null" :note="$room['note']"
+                                     :agenda-title="$room['agenda_title'] ?? null" :agenda-class="$room['agenda_class'] ?? null" :agenda-range="$room['agenda_range'] ?? null" :agenda-is-upcoming="$room['agenda_is_upcoming'] ?? false"
+                                     style="--stagger: {{ $loop->index }}" class="h-full" />
+                    @endforeach
+                </div>
+            @endif
         @endif
 
         <section class="flex flex-col items-start justify-between gap-4 rounded-card border border-border bg-surface p-5 sm:flex-row sm:items-center sm:gap-6 sm:px-6 sm:py-5">

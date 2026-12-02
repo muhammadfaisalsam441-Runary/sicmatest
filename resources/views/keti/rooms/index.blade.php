@@ -90,16 +90,53 @@
                 <x-button variant="soft" :href="route('keti.rooms.index')" class="min-h-11 sm:min-h-0">Tampilkan semua ruangan</x-button>
             </x-empty-state>
         @else
-            <div class="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-                @foreach ($rooms as $room)
-                    <a href="{{ route('keti.rooms.show', $room['id']) }}" class="block rounded-card transition hover:ring-2 hover:ring-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-                        <x-room-card :name="$room['name']" :badge="$room['badge']" :location="$room['location']" :capacity="$room['capacity']" :facilities="$room['facilities'] ?? []"
-                                     :time-label="$room['time_label']" :time="$room['time']" :remaining="$room['remaining'] ?? null" :note="$room['note']"
-                                     :agenda-title="$room['agenda_title'] ?? null" :agenda-class="$room['agenda_class'] ?? null" :agenda-range="$room['agenda_range'] ?? null" :agenda-is-upcoming="$room['agenda_is_upcoming'] ?? false"
-                                     style="--stagger: {{ $loop->index }}" class="h-full" />
-                    </a>
-                @endforeach
-            </div>
+            @php
+                $groupedRooms = collect($rooms)->groupBy('badge');
+                $statusSections = collect([
+                    ['badge' => 'Tersedia', 'label' => 'Tersedia sekarang', 'dot' => 'bg-success'],
+                    ['badge' => 'Digunakan', 'label' => 'Sedang digunakan', 'dot' => 'bg-danger'],
+                    ['badge' => 'Tutup', 'label' => 'Tutup', 'dot' => 'bg-muted/60'],
+                ])->filter(fn (array $section): bool => $groupedRooms->has($section['badge']))->values();
+                $useGroupedSections = blank($filters['status'] ?? null) && $statusSections->count() > 1;
+            @endphp
+
+            @if ($useGroupedSections)
+                <div class="flex flex-col gap-6">
+                    @foreach ($statusSections as $section)
+                        @php
+                            $sectionRooms = $groupedRooms->get($section['badge']);
+                        @endphp
+                        <section aria-label="{{ $section['label'] }}" @class(['flex flex-col gap-3', 'border-t border-border/80 pt-5' => ! $loop->first])>
+                            <div class="flex items-center gap-2 text-sm font-semibold text-ink">
+                                <span class="size-2 shrink-0 rounded-full {{ $section['dot'] }}" aria-hidden="true"></span>
+                                <h3>{{ $section['label'] }}</h3>
+                                <span class="text-xs font-medium text-muted tabular-nums">({{ $sectionRooms->count() }})</span>
+                            </div>
+                            <div class="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                                @foreach ($sectionRooms as $room)
+                                    <a href="{{ route('keti.rooms.show', $room['id']) }}" class="block rounded-card transition hover:ring-2 hover:ring-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                                        <x-room-card :name="$room['name']" :badge="$room['badge']" :location="$room['location']" :capacity="$room['capacity']" :facilities="$room['facilities'] ?? []"
+                                                     :time-label="$room['time_label']" :time="$room['time']" :remaining="$room['remaining'] ?? null" :note="$room['note']"
+                                                     :agenda-title="$room['agenda_title'] ?? null" :agenda-class="$room['agenda_class'] ?? null" :agenda-range="$room['agenda_range'] ?? null" :agenda-is-upcoming="$room['agenda_is_upcoming'] ?? false"
+                                                     style="--stagger: {{ $loop->index }}" class="h-full" />
+                                    </a>
+                                @endforeach
+                            </div>
+                        </section>
+                    @endforeach
+                </div>
+            @else
+                <div class="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                    @foreach ($rooms as $room)
+                        <a href="{{ route('keti.rooms.show', $room['id']) }}" class="block rounded-card transition hover:ring-2 hover:ring-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                            <x-room-card :name="$room['name']" :badge="$room['badge']" :location="$room['location']" :capacity="$room['capacity']" :facilities="$room['facilities'] ?? []"
+                                         :time-label="$room['time_label']" :time="$room['time']" :remaining="$room['remaining'] ?? null" :note="$room['note']"
+                                         :agenda-title="$room['agenda_title'] ?? null" :agenda-class="$room['agenda_class'] ?? null" :agenda-range="$room['agenda_range'] ?? null" :agenda-is-upcoming="$room['agenda_is_upcoming'] ?? false"
+                                         style="--stagger: {{ $loop->index }}" class="h-full" />
+                        </a>
+                    @endforeach
+                </div>
+            @endif
         @endif
     </div>
 @endsection

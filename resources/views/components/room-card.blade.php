@@ -65,8 +65,8 @@
                 <span @class([
                     'text-sm font-bold leading-tight tabular-nums',
                     'text-success' => $isAvailable,
+                    'text-danger' => $isBusy,
                     'text-ink' => $isClosed,
-                    'text-primary' => ! $isAvailable && ! $isClosed,
                 ])>{{ $time ?? '—' }}</span>
                 @if ($remaining)
                     <span class="mt-0.5 text-[11px] leading-tight text-muted tabular-nums">{{ $remaining }}</span>

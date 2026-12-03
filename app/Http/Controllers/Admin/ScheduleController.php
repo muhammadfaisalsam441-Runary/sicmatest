@@ -30,7 +30,7 @@ class ScheduleController extends Controller
     public function index(Request $request, ScheduleValidator $validator): View
     {
         $period = Period::query()->active()->first();
-        $versions = $period?->scheduleVersions()->with('publisher')->orderByDesc('version_no')->get() ?? collect();
+        $versions = $period?->scheduleVersions()->with('publisher')->withCount('sessions')->orderByDesc('version_no')->get() ?? collect();
         $today = now()->toDateString();
         $published = $versions->filter(fn ($version) => in_array($version->status, [ScheduleVersionStatus::Official, ScheduleVersionStatus::Superseded], true));
         $active = $published->first(fn ($version) => $version->effective_from->toDateString() <= $today

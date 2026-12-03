@@ -2217,3 +2217,56 @@ test('ekspor Excel dan PDF mengikuti format 12 kolom serta urutan angkatan prodi
 
     expect($pdfDownload->streamedContent())->toStartWith('%PDF-');
 });
+
+test('riwayat revisi mengelompokkan versi, menandai versi aktif, dan menautkan arsip ke halaman baca draf', function () {
+    $publisher = User::factory()->superAdmin()->create(['name' => 'Koordinator Jadwal Uji']);
+
+    $superseded = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => 1,
+        'status' => ScheduleVersionStatus::Superseded,
+        'source' => ScheduleSource::Generated,
+        'effective_from' => '2026-09-01',
+        'effective_to' => '2026-10-01',
+        'published_by' => $publisher->id,
+    ]);
+
+    $official = ScheduleVersion::factory()->official()->for($this->period)->create([
+        'version_no' => 2,
+        'source' => ScheduleSource::Generated,
+        'label' => 'Jadwal Utama Semester',
+        'effective_from' => now()->subDay()->toDateString(),
+        'published_by' => $publisher->id,
+    ]);
+    ScheduleSession::factory()->count(2)->for($official, 'version')->create();
+
+    $draft = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => 3,
+        'status' => ScheduleVersionStatus::Draft,
+        'source' => ScheduleSource::Manual,
+    ]);
+
+    $archived = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => 4,
+        'status' => ScheduleVersionStatus::Archived,
+        'source' => ScheduleSource::Generated,
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('admin.schedules.index'))
+        ->assertOk()
+        ->assertSee('Riwayat revisi')
+        ->assertSee('2 resmi • 1 draf • 1 arsip')
+        ->assertSee('Jadwal Utama Semester')
+        ->assertSee('2 sesi')
+        ->assertSee('Sedang dilihat')
+        ->assertSee('Koordinator Jadwal Uji')
+        ->assertSee('Berlaku ')
+        ->assertSee('Diperbarui ')
+        ->assertSee('Diarsipkan ')
+        ->assertSee(route('admin.schedules.index', ['versi' => $superseded->id]), false)
+        ->assertSee(route('admin.drafts.inspect', $draft), false)
+        ->assertSee(route('admin.drafts.show', $archived), false)
+        ->assertDontSee(route('admin.schedules.index', ['versi' => $archived->id]), false);
+
+    $this->get(route('admin.drafts.show', $archived))->assertOk();
+});

@@ -177,7 +177,7 @@
 
                     <nav aria-label="Filter hari kuliah" class="inline-flex flex-wrap items-center gap-0.5 rounded-control border border-border bg-page p-0.5">
                         @foreach ([null => 'Semua', 1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat'] as $key => $label)
-                            @php($dayActive = (int) $day === (int) $key)
+                            @php $dayActive = (int) $day === (int) $key; @endphp
                             <a href="{{ route('admin.schedules.index', array_filter(['versi' => request('versi'), 'ruang' => $roomId, 'q' => $keyword, 'prodi' => $prodi, 'angkatan' => $cohortYear, 'kelas' => $classGroupId, 'dosen' => $lecturerId, 'per_page' => $perPage !== 25 ? $perPage : null, 'hari' => $key ?: null])) }}"
                                @if ($dayActive) aria-current="page" @endif
                                @class([
@@ -268,7 +268,7 @@
                         </thead>
                         <tbody class="divide-y divide-border">
                             @foreach ($sessions as $session)
-                                @php($isAlternateBlock = $cohortBlockAlternate[$session->id] ?? false)
+                                @php $isAlternateBlock = $cohortBlockAlternate[$session->id] ?? false; @endphp
                                 <tr @class([
                                     'transition',
                                     'bg-primary-soft/45 hover:bg-primary-soft/70' => $isAlternateBlock,
@@ -345,21 +345,174 @@
             @endif
         </x-card>
 
-        <x-card padding="p-4" class="flex flex-col gap-2.5">
-            <h2 class="text-base font-semibold">Riwayat revisi</h2>
-            @forelse ($versions as $version)
-                <div class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border px-3 py-2 text-xs sm:text-sm">
-                    <div class="flex flex-wrap items-center gap-2.5">
-                        <span class="font-semibold">v{{ $version->version_no }}</span>
-                        <x-status-badge :variant="match ($version->status) { ScheduleVersionStatus::Official => 'success', ScheduleVersionStatus::Draft, ScheduleVersionStatus::Ready => 'primary', default => 'neutral' }">{{ $version->status->label() }}</x-status-badge>
-                        <span class="text-muted">{{ $version->source->label() }} • berlaku {{ Wita::date($version->effective_from) }}{{ $version->effective_to ? ' – '.Wita::date($version->effective_to) : '' }}</span>
-                        @if ($version->publisher)<span class="text-muted">• ditetapkan {{ $version->publisher->name }}</span>@endif
-                    </div>
-                    <a href="{{ in_array($version->status->value, ['draft', 'ready'], true) ? route('admin.drafts.inspect', $version) : route('admin.schedules.index', ['versi' => $version->id]) }}" class="font-semibold text-primary hover:underline">Lihat</a>
+        @php
+            $revisionCounts = ['resmi' => 0, 'draf' => 0, 'arsip' => 0, 'semua' => $versions->count()];
+            $revisionGroups = [];
+            $groupIndices = [];
+            foreach ($versions as $versionItem) {
+                $itemGroup = match ($versionItem->status) {
+                    ScheduleVersionStatus::Official, ScheduleVersionStatus::Superseded => 'resmi',
+                    ScheduleVersionStatus::Draft, ScheduleVersionStatus::Ready => 'draf',
+                    default => 'arsip',
+                };
+                $revisionGroups[$versionItem->id] = $itemGroup;
+                $groupIndices[$versionItem->id] = $revisionCounts[$itemGroup];
+                $revisionCounts[$itemGroup]++;
+            }
+            $defaultRevisionTab = $revisionCounts['resmi'] > 0
+                ? 'resmi'
+                : ($revisionCounts['draf'] > 0 ? 'draf' : 'semua');
+            $revisionTabs = [
+                'resmi' => 'Resmi',
+                'draf' => 'Draf',
+                'arsip' => 'Arsip',
+                'semua' => 'Semua',
+            ];
+        @endphp
+
+        <x-card padding="p-4">
+            <div class="flex flex-col gap-3"
+                 x-data="{
+                     tab: @js($defaultRevisionTab),
+                     expanded: false,
+                     counts: @js($revisionCounts),
+                     setTab(next) {
+                         this.tab = next;
+                         this.expanded = false;
+                     }
+                 }">
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+                <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <h2 class="text-base font-semibold text-ink">Riwayat revisi</h2>
+                    @if ($versions->isNotEmpty())
+                        <span class="text-xs text-muted tabular-nums">
+                            {{ $revisionCounts['resmi'] }} resmi • {{ $revisionCounts['draf'] }} draf • {{ $revisionCounts['arsip'] }} arsip
+                        </span>
+                    @endif
                 </div>
-            @empty
+
+                @if ($versions->isNotEmpty())
+                    <div role="tablist" aria-label="Filter status riwayat revisi" class="inline-flex flex-wrap items-center gap-0.5 rounded-control border border-border bg-page p-0.5">
+                        @foreach ($revisionTabs as $tabKey => $tabLabel)
+                            <button type="button"
+                                    role="tab"
+                                    :aria-selected="(tab === @js($tabKey)).toString()"
+                                    @click="setTab(@js($tabKey))"
+                                    :class="tab === @js($tabKey) ? 'bg-primary text-white shadow-2xs' : 'text-muted hover:bg-surface hover:text-ink'"
+                                    class="inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-xs font-semibold transition cursor-pointer">
+                                <span>{{ $tabLabel }}</span>
+                                <span :class="tab === @js($tabKey) ? 'text-white/80' : 'text-muted'" class="tabular-nums font-medium">{{ $revisionCounts[$tabKey] }}</span>
+                            </button>
+                        @endforeach
+                    </div>
+                @endif
+            </div>
+
+            @if ($versions->isEmpty())
                 <p class="text-sm text-muted">Belum ada versi jadwal.</p>
-            @endforelse
+            @else
+                <div x-show="tab === 'arsip' && counts.arsip > 0"
+                     x-cloak
+                     class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-page/60 px-3 py-2 text-xs text-muted">
+                    <span>Draf yang diarsipkan dapat dipulihkan atau diunduh dari halaman Penyusunan &amp; Draf.</span>
+                    <a href="{{ route('admin.scheduler.create', ['tab' => 'arsip']) }}" class="inline-flex items-center gap-1 font-semibold text-primary hover:underline shrink-0">
+                        <span>Kelola di Arsip Draf</span>
+                        <i data-lucide="arrow-right" class="size-3" aria-hidden="true"></i>
+                    </a>
+                </div>
+
+                <div x-show="counts[tab] > 0" @if ($revisionCounts[$defaultRevisionTab] === 0) x-cloak @endif class="overflow-x-auto rounded-control border border-border">
+                    <table class="w-full text-left text-xs sm:text-sm">
+                        <thead class="border-b border-border bg-page text-xs font-semibold text-muted">
+                            <tr>
+                                <th scope="col" class="px-3 py-2.5 font-medium">Versi</th>
+                                <th scope="col" class="px-3 py-2.5 font-medium">Status</th>
+                                <th scope="col" class="px-3 py-2.5 font-medium">Sumber &amp; Sesi</th>
+                                <th scope="col" class="px-3 py-2.5 font-medium">Tanggal</th>
+                                <th scope="col" class="px-3 py-2.5 font-medium">Ditetapkan oleh</th>
+                                <th scope="col" class="px-3 py-2.5 text-right font-medium">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-border bg-surface">
+                            @foreach ($versions as $version)
+                                @php
+                                    $group = $revisionGroups[$version->id];
+                                    $groupIndex = $groupIndices[$version->id];
+                                    $isViewing = $official && $official->id === $version->id;
+                                    $isPublishedGroup = $group === 'resmi';
+                                    $isDraftGroup = $group === 'draf';
+                                    $initiallyHidden = $defaultRevisionTab === 'semua'
+                                        ? $loop->index >= 5
+                                        : ($group !== $defaultRevisionTab || $groupIndex >= 5);
+                                @endphp
+                                <tr x-show="(tab === 'semua' && (expanded || {{ $loop->index }} < 5)) || (tab === @js($group) && (expanded || {{ $groupIndex }} < 5))"
+                                    @if ($initiallyHidden) x-cloak @endif
+                                    @class([
+                                        'transition',
+                                        'bg-primary-soft/35' => $isViewing,
+                                        'hover:bg-page/70' => ! $isViewing,
+                                    ])>
+                                    <td class="px-3 py-2.5 whitespace-nowrap align-middle">
+                                        <span class="font-semibold tabular-nums text-ink">v{{ $version->version_no }}</span>
+                                        @if (filled($version->label))
+                                            <div class="max-w-[180px] truncate text-xs text-muted" title="{{ $version->label }}">{{ $version->label }}</div>
+                                        @endif
+                                    </td>
+                                    <td class="px-3 py-2.5 whitespace-nowrap align-middle">
+                                        <x-status-badge :variant="match ($version->status) { ScheduleVersionStatus::Official => 'success', ScheduleVersionStatus::Draft, ScheduleVersionStatus::Ready => 'primary', default => 'neutral' }">{{ $version->status->label() }}</x-status-badge>
+                                    </td>
+                                    <td class="px-3 py-2.5 whitespace-nowrap align-middle text-muted">
+                                        <span class="text-ink">{{ $version->source->label() }}</span>
+                                        <span class="tabular-nums"> • {{ number_format((int) $version->sessions_count) }} sesi</span>
+                                    </td>
+                                    <td class="px-3 py-2.5 whitespace-nowrap align-middle text-muted tabular-nums">
+                                        @if ($isPublishedGroup)
+                                            Berlaku {{ Wita::date($version->effective_from) }}{{ $version->effective_to ? ' – '.Wita::date($version->effective_to) : '' }}
+                                        @elseif ($isDraftGroup)
+                                            Diperbarui {{ Wita::date($version->updated_at ?? $version->created_at) }}
+                                        @else
+                                            Diarsipkan {{ Wita::date($version->updated_at ?? $version->created_at) }}
+                                        @endif
+                                    </td>
+                                    <td class="px-3 py-2.5 whitespace-nowrap align-middle text-muted">
+                                        {{ $version->publisher?->name ?? '—' }}
+                                    </td>
+                                    <td class="px-3 py-2.5 whitespace-nowrap align-middle text-right">
+                                        @if ($isViewing)
+                                            <span class="text-xs font-medium text-muted">Sedang dilihat</span>
+                                        @elseif ($isDraftGroup)
+                                            <a href="{{ route('admin.drafts.inspect', $version) }}" class="font-semibold text-primary hover:underline">Periksa</a>
+                                        @elseif ($isPublishedGroup)
+                                            <a href="{{ route('admin.schedules.index', ['versi' => $version->id]) }}" class="font-semibold text-primary hover:underline">Lihat</a>
+                                        @else
+                                            <a href="{{ route('admin.drafts.show', $version) }}" class="font-semibold text-primary hover:underline">Lihat</a>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+
+                <p x-show="counts[tab] === 0" x-cloak class="rounded-control border border-dashed border-border px-3 py-4 text-center text-xs sm:text-sm text-muted">
+                    Belum ada versi pada kategori ini.
+                </p>
+
+                <div x-show="counts[tab] > 5" @if ($revisionCounts[$defaultRevisionTab] <= 5) x-cloak @endif class="flex justify-start">
+                    <button type="button"
+                            @click="expanded = !expanded"
+                            class="inline-flex items-center gap-1.5 rounded-control border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-page cursor-pointer">
+                        <template x-if="!expanded">
+                            <span>Tampilkan <span x-text="counts[tab] - 5" class="tabular-nums"></span> versi lainnya</span>
+                        </template>
+                        <template x-if="expanded">
+                            <span>Ringkas daftar</span>
+                        </template>
+                        <i data-lucide="chevron-down" class="size-3.5 transition-transform" :class="expanded ? 'rotate-180' : ''" aria-hidden="true"></i>
+                    </button>
+                </div>
+            @endif
+            </div>
         </x-card>
         @endif
     </div>

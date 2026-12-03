@@ -39,7 +39,7 @@
             @endforeach
         </nav>
 
-        <x-card padding="p-3 sm:p-4 lg:p-6" x-data="{ filtersOpen: false }">
+        <x-card padding="p-3 sm:p-4 lg:p-6" x-data="{ filtersOpen: {{ \Illuminate\Support\Js::from($errors->any()) }} }">
             <div class="flex items-center justify-between gap-2 lg:hidden">
                 <div class="flex min-w-0 flex-wrap items-center gap-1.5">
                     <button type="button" x-on:click="filtersOpen = ! filtersOpen" class="inline-flex cursor-pointer items-center gap-1 rounded-full bg-page px-2.5 py-1 text-xs font-medium text-ink ring-1 ring-border">

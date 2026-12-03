@@ -23,7 +23,9 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 /**
  * Draf jadwal: tinjau per kelas/dosen/ruang, ubah penempatan, periksa, dan tetapkan.
@@ -124,6 +126,22 @@ class DraftController extends Controller
         ]);
     }
 
+    public function restore(Request $request, ScheduleVersion $version, ScheduleDraftService $drafts): RedirectResponse
+    {
+        $period = Period::query()->active()->first();
+        abort_if($period === null || $version->period_id !== $period->id, 404);
+
+        $drafts->restoreDraft($version);
+
+        $target = $request->input('redirect') === 'inspections' ? 'admin.drafts.inspections' : 'admin.scheduler.create';
+
+        return to_route($target)->with('toast', [
+            'type' => 'success',
+            'title' => "Draf v{$version->version_no} dipulihkan",
+            'message' => 'Draf kembali tersedia di daftar kerja dan dapat digunakan kembali.',
+        ]);
+    }
+
     public function show(Request $request, ScheduleVersion $version, ScheduleDraftService $drafts, ScheduleValidator $validator): View
     {
         $version->load(['period', 'basedOn', 'publisher']);
@@ -168,8 +186,27 @@ class DraftController extends Controller
         $version->load(['period.timeSlots']);
         $rows = $exports->flatRows($version, $view, $groups);
 
+        $obLevel = ob_get_level();
+        ob_start();
+        try {
+            $exports->writeExcel($version, $view, $rows);
+            $content = ob_get_clean();
+        } catch (Throwable $exception) {
+            if (ob_get_level() > $obLevel) {
+                ob_end_clean();
+            }
+
+            throw $exception;
+        }
+
+        if ($content === false) {
+            throw new RuntimeException('Gagal menyiapkan file Excel jadwal.');
+        }
+
         return response()->streamDownload(
-            fn () => $exports->writeExcel($version, $view, $rows),
+            static function () use ($content): void {
+                echo $content;
+            },
             $exports->filename($version, $view, 'xlsx'),
             ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
         );

@@ -85,8 +85,10 @@ class ScheduleImportService
                     $this->check($existing, $period, $rows);
 
                     return $existing->fresh();
-                } catch (Throwable) {
-                    // Fall back to returning existing import
+                } catch (DomainException $exception) {
+                    throw $exception;
+                } catch (Throwable $exception) {
+                    report($exception);
                 }
             }
 
@@ -106,7 +108,12 @@ class ScheduleImportService
 
         try {
             $rows = $this->readRows($file->getRealPath(), strtolower($file->getClientOriginalExtension()));
+        } catch (DomainException $exception) {
+            $import->update(['status' => ImportStatus::Failed, 'summary' => ['error' => $exception->getMessage()]]);
+
+            throw $exception;
         } catch (Throwable $exception) {
+            report($exception);
             $import->update(['status' => ImportStatus::Failed, 'summary' => ['error' => 'File tidak dapat dibaca. Gunakan templat Excel atau CSV.']]);
 
             return $import;

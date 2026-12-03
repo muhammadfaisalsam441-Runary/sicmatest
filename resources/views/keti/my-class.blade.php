@@ -10,7 +10,7 @@
         <x-page-header title="My Class" :subtitle="'Kelas '.$classGroup->name" />
 
         @if ($errors->any())
-            <x-info-box title="Data belum lengkap" variant="danger" role="alert">
+            <x-info-box :title="$errors->has('photo') ? 'Check-in foto belum berhasil' : 'Periksa kembali isian'" variant="danger" role="alert">
                 <p>{{ $errors->first() }}</p>
             </x-info-box>
         @endif
@@ -205,8 +205,11 @@
                     </x-card>
 
                     @if ($meeting['canCheckIn'] && ($meeting['checkin'] === null || $meeting['checkin']->verification_status === CheckinVerificationStatus::Flagged))
-                        <x-modal name="checkin-session-{{ $session->id }}" title="Check-in Foto Kelas" width="max-w-md">
-                            <form method="POST" action="{{ route('keti.my-class.checkin') }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput()" class="flex flex-col gap-4">
+                        <x-modal name="checkin-session-{{ $session->id }}"
+                                 title="Check-in Foto Kelas"
+                                 width="max-w-md"
+                                 :show="($errors->has('photo') || ($errors->has('note') && ! old('idempotency_key'))) && (string) old('session_id', old('schedule_session_id')) === (string) $session->id">
+                            <form method="POST" action="{{ route('keti.my-class.checkin') }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput({ maxKb: {{ (int) config('sicma.checkin.max_photo_kb', 5120) }} })" class="flex flex-col gap-4">
                                 @csrf
                                 <input type="hidden" name="session_id" value="{{ $session->id }}">
                                 <input type="hidden" name="original_date" value="{{ $date->toDateString() }}">
@@ -227,8 +230,14 @@
                                            capture="environment"
                                            required
                                            @change="onFileChange($event)"
+                                           :aria-invalid="errorMessage ? 'true' : null"
+                                           :class="errorMessage ? 'border-danger' : 'border-muted/75'"
                                            class="block w-full rounded-control border border-muted/75 bg-surface px-3 py-2.5 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary-soft/80">
                                     <p class="text-xs text-muted">Format JPG, PNG, atau WebP • Maksimal {{ number_format((int) config('sicma.checkin.max_photo_kb', 5120) / 1024, 0) }} MB.</p>
+                                    <p x-show="errorMessage" x-cloak x-text="errorMessage" class="text-xs font-medium text-danger" role="alert"></p>
+                                    @error('photo')
+                                        <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                                    @enderror
                                 </div>
 
                                 <div x-show="previewUrl" x-cloak class="flex flex-col gap-2 rounded-control border border-border bg-page p-3">
@@ -308,7 +317,9 @@
                     @endif
 
                     @if ($meeting['status'] === 'upcoming' && $session->blocksRoom())
-                        <x-modal name="online-{{ $session->id }}" title="Jadikan Kuliah Online?">
+                        <x-modal name="online-{{ $session->id }}"
+                                 title="Jadikan Kuliah Online?"
+                                 :show="($errors->has('lecturer_ids') || ($errors->has('note') && old('idempotency_key'))) && (string) old('session_id') === (string) $session->id">
                             <form method="POST" action="{{ route('keti.meetings.online.store') }}" class="flex flex-col gap-4">
                                 @csrf
                                 <input type="hidden" name="session_id" value="{{ $session->id }}">
@@ -337,6 +348,9 @@
                                     @empty
                                         <p class="text-sm text-danger">Mata kuliah ini belum punya tim pengajar. Hubungi admin terlebih dahulu.</p>
                                     @endforelse
+                                    @error('lecturer_ids')
+                                        <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                                    @enderror
                                 </fieldset>
 
                                 <x-field label="Catatan dosen (opsional)" :name="'note-'.$session->id" error-key="note">

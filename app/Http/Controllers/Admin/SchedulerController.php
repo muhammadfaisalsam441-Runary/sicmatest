@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\OptimizationJobStatus;
 use App\Enums\ScheduleVersionStatus;
+use App\Exceptions\DomainException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StartSchedulingRequest;
 use App\Models\Academic\ClassGroup;
@@ -28,6 +30,7 @@ class SchedulerController extends Controller
         $period = Period::query()->active()->first();
         $activeDraft = $period?->resolveActiveDraft();
         $official = $period?->scheduleVersions()->official()->latest('version_no')->first();
+        $activeTab = $request->query('tab') === 'arsip' ? 'arsip' : 'draf';
 
         $versions = ($period?->scheduleVersions()
             ->whereIn('status', [ScheduleVersionStatus::Draft, ScheduleVersionStatus::Ready])
@@ -38,12 +41,28 @@ class SchedulerController extends Controller
             ->sort(fn (ScheduleVersion $a, ScheduleVersion $b): int => [($b->id === $activeDraft?->id ? 1 : 0), $b->version_no] <=> [($a->id === $activeDraft?->id ? 1 : 0), $a->version_no])
             ->values();
 
+        $archivedCount = $period
+            ? $period->scheduleVersions()->where('status', ScheduleVersionStatus::Archived)->count()
+            : 0;
+
+        $archivedVersions = ($activeTab === 'arsip' && $period)
+            ? $period->scheduleVersions()
+                ->where('status', ScheduleVersionStatus::Archived)
+                ->with('basedOn')
+                ->withCount(['sessions'])
+                ->latest('version_no')
+                ->get()
+            : collect();
+
         return view('admin.scheduler.create', [
             'period' => $period,
             'base' => $period ? $scheduler->baseVersion($period) : null,
             'official' => $official,
             'versions' => $versions,
             'draftMetrics' => $metrics->summarizeMany($versions, $official),
+            'activeTab' => $activeTab,
+            'archivedCount' => $archivedCount,
+            'archivedVersions' => $archivedVersions,
             'activeDraft' => $activeDraft,
             'activeDraftId' => $activeDraft?->id,
             'activeReviewStatus' => $activeDraft ? $validator->reviewStatus($activeDraft) : null,
@@ -58,16 +77,39 @@ class SchedulerController extends Controller
 
     public function check(StartSchedulingRequest $request, SchedulerService $scheduler): RedirectResponse
     {
-        $period = Period::query()->active()->firstOrFail();
+        $period = Period::query()->active()->first();
+        if ($period === null) {
+            throw new DomainException('NO_ACTIVE_PERIOD', 'Belum ada semester aktif.');
+        }
 
         return back()->withInput()->with('readiness', $scheduler->readiness($period, $request->scopeData()));
     }
 
     public function store(StartSchedulingRequest $request, SchedulerService $scheduler): RedirectResponse
     {
-        $job = $scheduler->start(Period::query()->active()->firstOrFail(), $request->scopeData(), (int) config('sicma.scheduler.time_limits.seimbang'), $request->user());
+        $period = Period::query()->active()->first();
+        if ($period === null) {
+            throw new DomainException('NO_ACTIVE_PERIOD', 'Belum ada semester aktif.');
+        }
 
-        return to_route('admin.scheduler.show', $job);
+        $activeJobIds = OptimizationJob::query()
+            ->whereIn('status', [OptimizationJobStatus::Queued, OptimizationJobStatus::Running])
+            ->pluck('id')
+            ->all();
+
+        $job = $scheduler->start($period, $request->scopeData(), (int) config('sicma.scheduler.time_limits.seimbang'), $request->user());
+
+        $redirect = to_route('admin.scheduler.show', $job);
+
+        if (in_array($job->id, $activeJobIds, true)) {
+            return $redirect->with('toast', [
+                'type' => 'info',
+                'title' => 'Proses penyusunan sedang berjalan',
+                'message' => 'Menampilkan proses penyusunan otomatis dengan pengaturan yang sama.',
+            ]);
+        }
+
+        return $redirect;
     }
 
     public function show(OptimizationJob $job, SchedulerService $scheduler): View
@@ -101,9 +143,14 @@ class SchedulerController extends Controller
 
     public function cancel(Request $request, OptimizationJob $job, SchedulerService $scheduler): RedirectResponse
     {
-        $scheduler->cancel($job, $request->user());
+        $wasActive = in_array($job->fresh()?->status, [OptimizationJobStatus::Queued, OptimizationJobStatus::Running], true);
+        $updated = $scheduler->cancel($job, $request->user());
 
-        return to_route('admin.scheduler.show', $job);
+        $toast = ($wasActive && $updated->status === OptimizationJobStatus::Cancelled)
+            ? ['type' => 'success', 'title' => 'Penyusunan otomatis dibatalkan', 'message' => 'Tidak ada draf baru yang dibuat.']
+            : ['type' => 'info', 'title' => 'Proses sudah berakhir', 'message' => "Proses penyusunan sudah berstatus {$updated->status->label()}."];
+
+        return to_route('admin.scheduler.show', $updated)->with('toast', $toast);
     }
 
     public function history(): View

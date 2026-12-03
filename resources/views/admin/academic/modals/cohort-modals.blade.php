@@ -1,12 +1,29 @@
 @php
     $latestCohort = $distinctCohorts->first() ?? now()->year;
     $targetDefault = $latestCohort + 1;
+    $oldCohortForm = old('form');
+    $isGraduateCohortError = $errors->any() && (
+        $oldCohortForm === 'graduate-cohort'
+        || ! in_array($oldCohortForm, ['class-new', 'class-edit', 'batch_classes', 'bulk_classes', 'generate-cohort'], true)
+    );
+    $showGraduateCohortOnLoad = $errors->any() && (
+        $oldCohortForm === 'graduate-cohort'
+        || (! $oldCohortForm && $errors->has('cohort_year'))
+    );
+    $isGenerateCohortError = $errors->any() && (
+        $oldCohortForm === 'generate-cohort'
+        || ! in_array($oldCohortForm, ['class-new', 'class-edit', 'batch_classes', 'bulk_classes', 'graduate-cohort'], true)
+    );
+    $showGenerateCohortOnLoad = $errors->any() && (
+        $oldCohortForm === 'generate-cohort'
+        || (! $oldCohortForm && $errors->hasAny(['source_cohort_year', 'target_cohort_year', 'default_student_count', 'classes', 'classes.*']))
+    );
 @endphp
 
 {{-- ========================================================================= --}}
 {{-- MODAL 1: LULUSKAN & ARSIPKAN ANGKATAN (COMPACT & SLEEK)                   --}}
 {{-- ========================================================================= --}}
-<x-modal name="modal-graduate-cohort" title="Luluskan & Arsipkan Angkatan" width="max-w-xl">
+<x-modal name="modal-graduate-cohort" title="Luluskan & Arsipkan Angkatan" width="max-w-xl" :show="$showGraduateCohortOnLoad">
     <div x-data="cohortArchiveModal({
         initialCohort: '{{ $distinctCohorts->first() ?? '' }}',
         previewUrl: '{{ route('admin.academic.cohorts.preview-archive') }}'
@@ -25,7 +42,18 @@
               @open-modal.window="if ($event.detail === 'modal-graduate-cohort') { confirmGraduate = false; }"
               class="flex flex-col gap-3.5">
             @csrf
+            <input type="hidden" name="form" value="graduate-cohort">
             <input type="hidden" name="cohort_year" :value="cohortYear">
+
+            @if ($isGraduateCohortError)
+                <x-alert variant="danger" title="Gagal meluluskan angkatan">
+                    <ul class="list-disc pl-4 text-xs">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                </x-alert>
+            @endif
 
             {{-- Pilihan Angkatan --}}
             <div>
@@ -187,7 +215,7 @@
 {{-- ========================================================================= --}}
 {{-- MODAL 2: BUKA ANGKATAN BARU DARI TEMPLAT (COMPACT & SLEEK)               --}}
 {{-- ========================================================================= --}}
-<x-modal name="modal-generate-cohort" title="Buka Angkatan Baru dari Templat" width="max-w-3xl">
+<x-modal name="modal-generate-cohort" title="Buka Angkatan Baru dari Templat" width="max-w-3xl" :show="$showGenerateCohortOnLoad">
     <div x-data="cohortGenerateModal({
         initialSource: '{{ $distinctCohorts->first() ?? '' }}',
         initialTarget: {{ $targetDefault }},
@@ -205,6 +233,17 @@
         <form method="POST" action="{{ route('admin.academic.cohorts.generate') }}"
               class="flex flex-col gap-3.5">
             @csrf
+            <input type="hidden" name="form" value="generate-cohort">
+
+            @if ($isGenerateCohortError)
+                <x-alert variant="danger" title="Gagal membuka angkatan baru">
+                    <ul class="list-disc pl-4 text-xs">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                </x-alert>
+            @endif
 
             {{-- Pengaturan Angkatan Sumber & Target --}}
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">

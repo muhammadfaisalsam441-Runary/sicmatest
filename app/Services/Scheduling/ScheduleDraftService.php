@@ -164,6 +164,43 @@ class ScheduleDraftService
     }
 
     /**
+     * Pulihkan draf dari arsip ke daftar kerja sebagai draf biasa.
+     *
+     * @throws DomainException VERSION_NOT_ARCHIVED
+     */
+    public function restoreDraft(ScheduleVersion $version): ScheduleVersion
+    {
+        if ($version->status !== ScheduleVersionStatus::Archived) {
+            throw new DomainException('VERSION_NOT_ARCHIVED', 'Hanya draf berstatus arsip yang dapat dipulihkan.');
+        }
+
+        return DB::transaction(function () use ($version): ScheduleVersion {
+            $period = Period::query()->whereKey($version->period_id)->lockForUpdate()->firstOrFail();
+            $version = ScheduleVersion::query()->whereKey($version->id)->lockForUpdate()->firstOrFail();
+
+            if ($version->status !== ScheduleVersionStatus::Archived) {
+                throw new DomainException('VERSION_NOT_ARCHIVED', 'Hanya draf berstatus arsip yang dapat dipulihkan.');
+            }
+
+            $version->forceFill([
+                'status' => ScheduleVersionStatus::Draft,
+                'lock_version' => $version->lock_version + 1,
+            ])->save();
+
+            if ($period->active_draft_version_id === null) {
+                $period->forceFill(['active_draft_version_id' => $version->id])->save();
+            }
+
+            $this->audit->log('schedule.draft_restored', $version, ['status' => ScheduleVersionStatus::Archived->value], [
+                'status' => ScheduleVersionStatus::Draft->value,
+                'version_no' => $version->version_no,
+            ]);
+
+            return $version;
+        });
+    }
+
+    /**
      * Salin seluruh sesi (beserta peserta & pengajar) dari satu versi ke versi lain.
      *
      * @return array<int, int> Peta id sesi asal → id sesi salinan.

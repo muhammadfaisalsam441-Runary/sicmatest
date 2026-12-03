@@ -25,6 +25,7 @@
             <x-input name="password_confirmation" type="password" autocomplete="new-password" enterkeyhint="done" required />
         </x-field>
         @error('email')<x-alert variant="danger">{{ $message }}</x-alert>@enderror
+        @error('token')<x-alert variant="danger">{{ $message }}</x-alert>@enderror
 
         <p class="text-xs text-muted">Gunakan kata sandi panjang yang berbeda dari kata sandi lama.</p>
         <x-button type="submit" class="min-h-11 w-full">Simpan kata sandi</x-button>

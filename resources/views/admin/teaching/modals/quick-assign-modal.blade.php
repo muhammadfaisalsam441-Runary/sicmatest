@@ -106,7 +106,18 @@
             <template x-if="editingAssignmentId">
                 <input type="hidden" name="_method" value="PUT">
             </template>
+            <input type="hidden" name="form" value="quick_assign">
             <input type="hidden" name="course_offering_id" :value="activeOffering.id">
+
+            @if ($errors->any() && old('form') !== 'batch_assign')
+                <x-alert variant="danger" title="Penugasan belum dapat disimpan">
+                    <ul class="list-disc space-y-0.5 pl-4 text-xs">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                </x-alert>
+            @endif
 
             <div x-show="(activeOffering.team || []).some((m) => Number(m.id) === Number(editingAssignmentId) && m.is_locked)"
                  x-cloak

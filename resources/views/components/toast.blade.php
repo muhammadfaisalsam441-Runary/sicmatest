@@ -4,12 +4,34 @@
 @php
     $initialToast = session('toast');
 
-    if (! $initialToast && $fallbackError && session('error')) {
+    $inlineVerificationError = request()->routeIs('verification.notice')
+        && (($errorCode = session('error_code')) === 'RESEND_TOO_SOON'
+            || ($errorCode !== null && str_starts_with((string) $errorCode, 'VERIFICATION_')));
+
+    if (! $initialToast && $fallbackError && session('error') && ! $inlineVerificationError) {
         $initialToast = [
             'type' => 'error',
             'title' => 'Tindakan belum berhasil',
             'message' => session('error'),
         ];
+    }
+
+    if (! $initialToast && isset($errors)) {
+        $allErrorMessages = [];
+        foreach ($errors->getBags() as $bag) {
+            foreach ($bag->all() as $msg) {
+                $allErrorMessages[] = $msg;
+            }
+        }
+        $count = count($allErrorMessages);
+        if ($count > 0) {
+            $firstMsg = $allErrorMessages[0];
+            $initialToast = [
+                'type' => 'error',
+                'title' => 'Periksa kembali isian',
+                'message' => $firstMsg.($count > 1 ? ' (+'.($count - 1).' kesalahan lainnya)' : ''),
+            ];
+        }
     }
 @endphp
 

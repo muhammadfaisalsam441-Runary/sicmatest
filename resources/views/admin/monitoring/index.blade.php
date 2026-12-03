@@ -303,7 +303,11 @@
                                                     <img src="{{ route('admin.monitoring.photo', $checkin) }}"
                                                          alt="Thumbnail bukti {{ $item['room']->name }}"
                                                          loading="lazy"
+                                                         onerror="this.classList.add('hidden'); this.nextElementSibling?.classList.replace('hidden', 'inline-flex');"
                                                          class="size-8 rounded object-cover border border-border bg-page shrink-0">
+                                                    <span class="hidden size-8 items-center justify-center rounded border border-border bg-page text-muted shrink-0" title="Foto bukti tidak tersedia">
+                                                        <i data-lucide="image-off" class="size-4" aria-hidden="true"></i>
+                                                    </span>
                                                     <span>Lihat Foto</span>
                                                 </button>
                                             @endif
@@ -349,7 +353,13 @@
                         <img src="{{ route('admin.monitoring.photo', $checkin) }}"
                              alt="Bukti foto penggunaan {{ $item['room']->name }}"
                              loading="lazy"
+                             onerror="this.classList.add('hidden'); this.nextElementSibling?.classList.replace('hidden', 'flex');"
                              class="max-h-[50dvh] w-full object-contain">
+                        <div class="hidden w-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
+                            <i data-lucide="image-off" class="size-8 text-muted/70" aria-hidden="true"></i>
+                            <p class="font-semibold text-ink">Foto bukti tidak tersedia atau telah dihapus</p>
+                            <p class="text-xs text-muted">Berkas foto tidak ditemukan di penyimpanan (404). Catatan verifikasi tetap tersimpan.</p>
+                        </div>
                     </div>
 
                     <div class="grid grid-cols-1 gap-3 rounded-card border border-border bg-page p-3.5 text-sm sm:grid-cols-2">

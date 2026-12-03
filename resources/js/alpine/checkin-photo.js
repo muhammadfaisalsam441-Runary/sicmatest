@@ -1,12 +1,21 @@
+const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const DEFAULT_MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
 /**
- * Komponen Alpine untuk input foto check-in ruangan: preview instan dan kompresi sisi klien via canvas.
+ * Komponen Alpine untuk input foto check-in ruangan: validasi MIME & ukuran, preview instan, dan kompresi sisi klien via canvas.
  */
-export function checkinPhotoInput() {
+export function checkinPhotoInput(config = {}) {
+    const maxBytes = Number.isFinite(config.maxBytes) && config.maxBytes > 0
+        ? config.maxBytes
+        : (Number.isFinite(config.maxKb) && config.maxKb > 0 ? config.maxKb * 1024 : DEFAULT_MAX_PHOTO_BYTES);
+
     return {
         previewUrl: null,
         fileName: '',
         compressedLabel: '',
         compressing: false,
+        errorMessage: '',
+        maxBytes,
 
         formatBytes(bytes) {
             if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -21,11 +30,33 @@ export function checkinPhotoInput() {
             return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
         },
 
+        formatMaxSize(bytes) {
+            if (bytes % (1024 * 1024) === 0) {
+                return `${bytes / (1024 * 1024)} MB`;
+            }
+            return this.formatBytes(bytes);
+        },
+
         revokePreview() {
             if (this.previewUrl && this.previewUrl.startsWith('blob:')) {
                 URL.revokeObjectURL(this.previewUrl);
             }
             this.previewUrl = null;
+        },
+
+        fail(message, input = null) {
+            this.clear();
+            if (input) {
+                input.value = '';
+            }
+            this.errorMessage = message;
+            window.dispatchEvent(new CustomEvent('sicma:toast', {
+                detail: {
+                    type: 'error',
+                    title: 'Foto tidak valid',
+                    message,
+                },
+            }));
         },
 
         async compressImage(file, maxDim = 1280, quality = 0.8) {
@@ -35,7 +66,7 @@ export function checkinPhotoInput() {
                 const img = await new Promise((resolve, reject) => {
                     const image = new window.Image();
                     image.onload = () => resolve(image);
-                    image.onerror = () => reject(new Error('Gagal memuat pratinjau foto.'));
+                    image.onerror = () => reject(new Error('Foto tidak dapat dibaca. Pastikan file gambar JPG, PNG, atau WebP tidak rusak.'));
                     image.src = sourceUrl;
                 });
 
@@ -43,7 +74,7 @@ export function checkinPhotoInput() {
                 const height = img.naturalHeight || img.height;
 
                 if (!width || !height) {
-                    return null;
+                    throw new Error('Dimensi foto tidak valid atau file gambar rusak.');
                 }
 
                 const scale = Math.min(1, maxDim / Math.max(width, height));
@@ -56,7 +87,7 @@ export function checkinPhotoInput() {
 
                 const ctx = canvas.getContext('2d');
                 if (!ctx) {
-                    return null;
+                    throw new Error('Gagal memproses foto pada peramban ini.');
                 }
 
                 ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
@@ -65,7 +96,11 @@ export function checkinPhotoInput() {
                     canvas.toBlob((result) => resolve(result), 'image/jpeg', quality);
                 });
 
-                if (!blob || blob.size === 0 || blob.size >= file.size) {
+                if (!blob || blob.size === 0) {
+                    throw new Error('Gagal mengonversi foto. Silakan pilih file foto lain.');
+                }
+
+                if (blob.size >= file.size) {
                     return null;
                 }
 
@@ -89,6 +124,17 @@ export function checkinPhotoInput() {
                 return;
             }
 
+            if (!ALLOWED_MIME_TYPES.includes((file.type || '').toLowerCase())) {
+                this.fail('Format foto harus JPG, PNG, atau WebP.', input);
+                return;
+            }
+
+            if (file.size > this.maxBytes) {
+                this.fail(`Ukuran foto melebihi batas maksimal ${this.formatMaxSize(this.maxBytes)}.`, input);
+                return;
+            }
+
+            this.errorMessage = '';
             this.revokePreview();
             this.fileName = file.name;
             this.compressedLabel = this.formatBytes(file.size);
@@ -110,8 +156,8 @@ export function checkinPhotoInput() {
                         this.previewUrl = URL.createObjectURL(compressed);
                     }
                 }
-            } catch {
-                // Fallback aman ke file asli jika browser membatasi canvas atau DataTransfer.
+            } catch (error) {
+                this.fail(error?.message || 'Foto tidak dapat diproses. Pilih foto JPG, PNG, atau WebP lain.', input);
             } finally {
                 this.compressing = false;
             }
@@ -122,6 +168,7 @@ export function checkinPhotoInput() {
             this.fileName = '';
             this.compressedLabel = '';
             this.compressing = false;
+            this.errorMessage = '';
 
             if (this.$refs?.input) {
                 this.$refs.input.value = '';

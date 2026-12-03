@@ -63,9 +63,13 @@
              @if ($roomManagerDefaults['batchFacilityModalOpen'])
                  batchFacilityModalOpen = true;
              @endif
+             @if ($errors->any() && $oldForm === 'bulk_rooms')
+                 editMode = true;
+             @endif
          "
+         data-closure-impact="{{ session()->has('closure_impact') ? 'true' : 'false' }}"
          :data-editing="(editMode || formModalOpen || closureModalOpen || deleteModalOpen || reopenModalOpen || batchFacilityModalOpen || batchCapacityModalOpen || selectedIds.length > 0) ? 'true' : null"
-         @sicma:navigated.document="formModalOpen = false; closureModalOpen = false; deleteModalOpen = false; reopenModalOpen = false; batchFacilityModalOpen = false; batchCapacityModalOpen = false; editMode = false">
+         @sicma:navigated.document="if (! $event.detail?.failed && $el.dataset.closureImpact !== 'true' && ! @js(session()->has('closure_impact'))) { formModalOpen = false; closureModalOpen = false; deleteModalOpen = false; reopenModalOpen = false; batchFacilityModalOpen = false; batchCapacityModalOpen = false; editMode = false }">
         <x-page-header title="Data ruang"
                        :subtitle="($periodName ? $periodName.' — ' : '').$totalRooms.' ruang terdaftar'">
             <x-slot:actions>

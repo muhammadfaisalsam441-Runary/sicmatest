@@ -20,7 +20,7 @@
     <div class="flex flex-col gap-4 admin-page-stack">
         <x-page-header title="Jadwal Resmi">
             <x-slot:actions>
-                <x-button variant="secondary" size="sm" icon="download" :href="route('admin.schedules.template')">Unduh templat</x-button>
+                <x-button variant="secondary" size="sm" icon="download" :href="route('admin.schedules.template')" data-native>Unduh templat</x-button>
                 <x-button variant="soft" size="sm" icon="upload" :href="route('admin.imports.create')">Impor Excel atau CSV</x-button>
                 <x-button size="sm" :href="Nav::url('admin.scheduler.create')">Buka Susun Jadwal</x-button>
             </x-slot:actions>

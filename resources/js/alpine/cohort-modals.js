@@ -1,3 +1,58 @@
+function emitCohortToast(title, message) {
+    window.dispatchEvent(new CustomEvent('sicma:toast', {
+        detail: {
+            type: 'error',
+            title,
+            message,
+        },
+    }));
+}
+
+async function fetchCohortPreviewJson(url) {
+    const res = await fetch(url.toString(), {
+        headers: {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+        },
+    });
+
+    if (res.status === 401) {
+        window.location.assign(document.body.dataset.loginUrl || '/masuk');
+        const err = new Error('Sesi Anda telah berakhir. Mengalihkan ke halaman masuk...');
+        err.handled = true;
+        err.redirecting = true;
+        throw err;
+    }
+
+    if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        let title = 'Gagal memuat pratinjau';
+        let message;
+
+        if (res.status === 419) {
+            title = 'Sesi kedaluwarsa';
+            message = 'Sesi Anda telah kedaluwarsa. Muat ulang halaman lalu coba lagi.';
+        } else if (res.status === 403) {
+            title = 'Akses ditolak';
+            message = 'Anda tidak memiliki izin untuk memuat pratinjau angkatan.';
+        } else if (res.status >= 500) {
+            title = 'Gangguan server';
+            message = 'Terjadi gangguan pada server saat memuat pratinjau. Silakan coba lagi.';
+        } else {
+            const rawMsg = typeof data.message === 'string' ? data.message.trim() : '';
+            const isEnglishDefault = /^(Unauthenticated|CSRF token mismatch)\.?$/i.test(rawMsg);
+            message = rawMsg && !isEnglishDefault ? rawMsg : `Gagal memuat pratinjau angkatan (${res.status}).`;
+        }
+
+        emitCohortToast(title, message);
+        const err = new Error(message);
+        err.handled = true;
+        throw err;
+    }
+
+    return res.json();
+}
+
 export function cohortArchiveModal(config = {}) {
     return {
         cohortYear: config.initialCohort || '',
@@ -24,22 +79,18 @@ export function cohortArchiveModal(config = {}) {
             try {
                 const url = new URL(this.previewUrl, window.location.origin);
                 url.searchParams.set('cohort_year', this.cohortYear);
-                const res = await fetch(url.toString(), {
-                    headers: {
-                        Accept: 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                    },
-                });
-                if (!res.ok) {
-                    const data = await res.json().catch(() => ({}));
-                    throw new Error(data.message || `Gagal memuat preview (${res.status})`);
-                }
-                this.preview = await res.json();
+                this.preview = await fetchCohortPreviewJson(url);
                 if (!this.reason || this.reason.startsWith('Kelulusan Angkatan')) {
                     this.reason = `Kelulusan Angkatan ${this.cohortYear}`;
                 }
             } catch (err) {
-                this.error = err.message || 'Terjadi kesalahan saat memuat preview';
+                if (!err?.handled) {
+                    const message = 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.';
+                    emitCohortToast('Koneksi terputus', message);
+                    this.error = message;
+                } else {
+                    this.error = err.message || 'Terjadi kesalahan saat memuat pratinjau.';
+                }
                 this.preview = null;
             } finally {
                 this.loading = false;
@@ -109,24 +160,20 @@ export function cohortGenerateModal(config = {}) {
                 if (this.defaultStudentCount) {
                     url.searchParams.set('default_student_count', this.defaultStudentCount);
                 }
-                const res = await fetch(url.toString(), {
-                    headers: {
-                        Accept: 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                    },
-                });
-                if (!res.ok) {
-                    const data = await res.json().catch(() => ({}));
-                    throw new Error(data.message || `Gagal memuat preview (${res.status})`);
-                }
-                const data = await res.json();
+                const data = await fetchCohortPreviewJson(url);
                 this.classes = (data.classes || []).map((cls) => ({
                     ...cls,
                     selected: !cls.already_exists,
                 }));
                 this.selectAll = this.classes.some((c) => !c.already_exists);
             } catch (err) {
-                this.error = err.message || 'Terjadi kesalahan saat memuat preview';
+                if (!err?.handled) {
+                    const message = 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.';
+                    emitCohortToast('Koneksi terputus', message);
+                    this.error = message;
+                } else {
+                    this.error = err.message || 'Terjadi kesalahan saat memuat pratinjau.';
+                }
                 this.classes = [];
             } finally {
                 this.loading = false;

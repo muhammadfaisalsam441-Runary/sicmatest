@@ -301,6 +301,13 @@ class LecturerController extends Controller
     {
         $result = $lecturers->import($request->file('file'));
 
+        if ($result['created'] === 0 && $result['updated'] === 0) {
+            return back()->with('toast', [
+                'type' => 'warning',
+                'title' => 'Tidak ada data dosen yang ditambahkan atau diperbarui.',
+            ]);
+        }
+
         return back()->with('toast', ['type' => 'success', 'title' => "{$result['created']} dosen baru, {$result['updated']} diperbarui", 'message' => 'Dosen tanpa NIDN tetap berstatus Perlu verifikasi.']);
     }
 }

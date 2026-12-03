@@ -5,6 +5,10 @@
 
 @section('content')
     <div class="flex flex-col gap-5">
+        @if (session('error'))
+            <x-alert variant="danger">{{ session('error') }}</x-alert>
+        @endif
+
         @if ($isApproved)
             <x-auth-heading title="Akun Keti sudah aktif" subtitle="Pengajuanmu disetujui. Akun yang sama bisa digunakan di web dan APK SICMA." />
             <x-info-box title="Kelas terhubung" variant="success">

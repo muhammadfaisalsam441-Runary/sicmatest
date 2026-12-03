@@ -13,11 +13,14 @@ use App\Models\Lecturer\LecturerExpertise;
 use App\Models\Lecturer\TeachingAssignment;
 use App\Models\Scheduling\Import;
 use App\Services\Account\AuditLogger;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\Exception as ReaderException;
+use Throwable;
 
 /**
  * Data dosen: simpan profil, masa jabatan pimpinan (B11), target beban, dan impor dari spreadsheet.
@@ -296,11 +299,42 @@ class LecturerService
      * Baris dicocokkan lewat NIP, lalu NIDN, lalu nama. Dosen dengan NIP atau NIDN dianggap terverifikasi.
      *
      * @return array{created: int, updated: int}
+     *
+     * @throws DomainException LECTURER_IMPORT_INVALID|LECTURER_IMPORT_HEADER_MISSING|LECTURER_IMPORT_CONFLICT
      */
     public function import(UploadedFile $file): array
     {
-        $reader = IOFactory::createReader(in_array(strtolower($file->getClientOriginalExtension()), ['csv', 'txt'], true) ? 'Csv' : 'Xlsx');
-        $rows = $reader->load($file->getRealPath())->getActiveSheet()->toArray(null, true, false, false);
+        $path = (string) $file->getRealPath();
+        $extension = strtolower($file->getClientOriginalExtension());
+
+        if ($path === '') {
+            throw new DomainException(
+                'LECTURER_IMPORT_INVALID',
+                'Berkas spreadsheet tidak dapat dibaca. Pastikan berkas diunggah dengan benar.'
+            );
+        }
+
+        try {
+            $readerType = match ($extension) {
+                'csv', 'txt' => 'Csv',
+                'xls' => 'Xls',
+                'xlsx' => 'Xlsx',
+                default => null,
+            };
+
+            $reader = $readerType !== null
+                ? IOFactory::createReader($readerType)
+                : IOFactory::createReaderForFile($path);
+
+            $spreadsheet = $reader->load($path);
+            $rows = $spreadsheet->getActiveSheet()->toArray(null, true, false, false);
+            $spreadsheet->disconnectWorksheets();
+        } catch (ReaderException|Throwable) {
+            throw new DomainException(
+                'LECTURER_IMPORT_INVALID',
+                'Berkas spreadsheet tidak dapat dibaca. Pastikan format berkas adalah .xlsx, .xls, atau .csv yang valid.'
+            );
+        }
 
         $header = array_map(fn ($cell): string => Str::lower(Str::squish((string) $cell)), array_shift($rows) ?? []);
         $column = function (string ...$names) use ($header): ?int {
@@ -326,11 +360,15 @@ class LecturerService
         $result = ['created' => 0, 'updated' => 0];
 
         if ($columns['name'] === null) {
-            return $result;
+            throw new DomainException(
+                'LECTURER_IMPORT_HEADER_MISSING',
+                'Kolom wajib "Nama" tidak ditemukan pada baris header berkas.'
+            );
         }
 
         DB::transaction(function () use ($rows, $columns, &$result): void {
-            foreach ($rows as $cells) {
+            foreach ($rows as $index => $cells) {
+                $rowNumber = $index + 2;
                 $value = fn (string $key): ?string => $columns[$key] === null ? null : (Str::squish((string) ($cells[$columns[$key]] ?? '')) ?: null);
                 $name = $value('name');
 
@@ -368,22 +406,30 @@ class LecturerService
                     'profile_status' => ($nip ?? $nidn) !== null ? LecturerProfileStatus::Verified : null,
                 ], fn ($attribute): bool => $attribute !== null);
 
-                if ($lecturer === null) {
-                    Lecturer::create([
-                        'name' => $name,
-                        ...$attributes,
-                        'profile_status' => $attributes['profile_status'] ?? LecturerProfileStatus::Unverified,
-                        'is_active' => true,
-                    ]);
-                    $result['created']++;
-                } else {
-                    if ($lecturer->trashed()) {
-                        $lecturer->restore();
-                    }
+                try {
+                    if ($lecturer === null) {
+                        Lecturer::create([
+                            'name' => $name,
+                            ...$attributes,
+                            'profile_status' => $attributes['profile_status'] ?? LecturerProfileStatus::Unverified,
+                            'is_active' => true,
+                        ]);
+                        $result['created']++;
+                    } else {
+                        if ($lecturer->trashed()) {
+                            $lecturer->restore();
+                        }
 
-                    // Nama dari jadwal dipertahankan bila baris cocok lewat NIP/NIDN.
-                    $lecturer->update($nip !== null || $nidn !== null ? $attributes : ['name' => $name, ...$attributes]);
-                    $result['updated']++;
+                        // Nama dari jadwal dipertahankan bila baris cocok lewat NIP/NIDN.
+                        $lecturer->update($nip !== null || $nidn !== null ? $attributes : ['name' => $name, ...$attributes]);
+                        $result['updated']++;
+                    }
+                } catch (QueryException) {
+                    throw new DomainException(
+                        'LECTURER_IMPORT_CONFLICT',
+                        "Data dosen \"{$name}\" (baris {$rowNumber}) bentrok dengan NIP atau NIDN yang sudah terdaftar pada dosen lain.",
+                        ['row' => $rowNumber, 'name' => $name],
+                    );
                 }
             }
         });

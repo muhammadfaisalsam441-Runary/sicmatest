@@ -53,6 +53,10 @@
                 <input type="hidden" name="room_ids[]" :value="id">
             </template>
 
+            @if ($errors->any() && old('form') === 'batch_capacity')
+                <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+            @endif
+
             <div>
                 <label for="batch-capacity" class="mb-1 block text-xs font-medium text-muted">Kapasitas Kursi per Ruang (Orang)</label>
                 <x-input name="capacity" id="batch-capacity" type="number" min="1" max="1000" step="1" required

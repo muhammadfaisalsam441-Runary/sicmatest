@@ -1,6 +1,15 @@
 @use('App\Support\Wita')
 <x-card class="flex flex-col gap-4">
     <h2 class="text-lg font-semibold">Penetapan Draf</h2>
+    @if ($errors->any())
+        <x-alert variant="danger" title="Penetapan jadwal belum berhasil">
+            <ul class="list-disc space-y-0.5 pl-4 text-xs">
+                @foreach ($errors->all() as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
+        </x-alert>
+    @endif
     @if ($candidate)
         <p class="text-sm">Draf <strong>v{{ $candidate->version_no }}</strong> • {{ $candidate->source->label() }} • {{ $candidate->period->name }}</p>
         <x-alert :variant="$reviewStatus['ready'] ? 'success' : 'info'" :title="$reviewStatus['label']">
@@ -16,6 +25,9 @@
                   @submit.prevent="if (confirming) { $el.submit() } else { confirming = true }" class="flex max-w-xl flex-col gap-4">
                 @csrf
                 <input type="hidden" name="lock_version" value="{{ $candidate->lock_version }}">
+                @error('lock_version')
+                    <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                @enderror
                 <x-field label="Berlaku mulai" name="effective_from">
                     <x-input type="date" name="effective_from" :value="max(now()->toDateString(), $candidate->effective_from?->toDateString() ?? now()->toDateString())"
                              :min="max(now()->toDateString(), $candidate->period?->start_date?->toDateString() ?? now()->toDateString())" :max="$candidate->period?->end_date?->toDateString()" x-bind:readonly="confirming" required />

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\LecturerProfileStatus;
 use App\Enums\SessionPhase;
 use App\Enums\TeachingRole;
+use App\Exceptions\DomainException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\TeachingAssignmentRequest;
 use App\Models\Academic\ClassGroup;
@@ -202,8 +203,8 @@ class TeachingAssignmentController extends Controller
                 $offering->course->code ?? '',
                 $offering->course->name,
                 $offering->course->sks,
-                $lead?->lecturer?->name ?? '',
-                $partners->map(fn ($p) => $p->lecturer->name)->implode('; '),
+                $lead?->lecturer?->name ?? ($lead !== null ? 'Dosen dihapus' : ''),
+                $partners->map(fn (TeachingAssignment $p): string => $p->lecturer?->name ?? 'Dosen dihapus')->implode('; '),
                 $schema,
             ];
         });
@@ -227,7 +228,10 @@ class TeachingAssignmentController extends Controller
 
     public function previewAllocation(TeachingAllocationService $allocator): View
     {
-        $period = Period::query()->active()->firstOrFail();
+        $period = Period::query()->active()->first();
+        if ($period === null) {
+            throw new DomainException('NO_ACTIVE_PERIOD', 'Belum ada semester aktif.');
+        }
 
         return view('admin.teaching.allocation-preview', ['period' => $period, 'plan' => $allocator->preview($period)]);
     }
@@ -244,7 +248,10 @@ class TeachingAssignmentController extends Controller
 
     public function previewPhases(TeachingPhasePlanner $planner): View
     {
-        $period = Period::query()->active()->firstOrFail();
+        $period = Period::query()->active()->first();
+        if ($period === null) {
+            throw new DomainException('NO_ACTIVE_PERIOD', 'Belum ada semester aktif.');
+        }
 
         return view('admin.teaching.phase-preview', ['period' => $period, 'plan' => $planner->preview($period)]);
     }
@@ -422,6 +429,14 @@ class TeachingAssignmentController extends Controller
         $period = Period::query()->active()->first();
         if ($period && $assignedCount > 0) {
             $this->drafts->syncOfferings($period, $validated['offering_ids']);
+        }
+
+        if ($assignedCount === 0) {
+            return back()->with('toast', [
+                'type' => 'warning',
+                'title' => 'Tidak ada kelas yang diperbarui',
+                'message' => 'Semua kelas terpilih sudah memiliki penugasan yang sama, bentrok fase, atau pengampunya terkunci.',
+            ]);
         }
 
         return back()->with('toast', [

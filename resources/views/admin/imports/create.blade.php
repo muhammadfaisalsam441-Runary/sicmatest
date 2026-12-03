@@ -48,8 +48,8 @@
                 <x-card class="flex flex-col gap-3">
                     <h2 class="font-semibold">Belum punya templat?</h2>
                     <div class="flex items-center gap-2">
-                        <x-button variant="soft" icon="download" :href="route('admin.schedules.template')">Unduh templat (.xlsx)</x-button>
-                        <a href="{{ route('admin.schedules.template', ['format' => 'csv']) }}" class="text-xs text-muted hover:text-primary transition underline">Versi CSV</a>
+                        <x-button variant="soft" icon="download" :href="route('admin.schedules.template')" data-native>Unduh templat (.xlsx)</x-button>
+                        <a href="{{ route('admin.schedules.template', ['format' => 'csv']) }}" data-native class="text-xs text-muted hover:text-primary transition underline">Versi CSV</a>
                     </div>
                 </x-card>
                 <x-card class="flex flex-col gap-2">

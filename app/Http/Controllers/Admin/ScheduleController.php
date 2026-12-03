@@ -18,7 +18,9 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 /**
  * Kelola Jadwal: jadwal resmi yang berlaku, riwayat revisi, draf, dan jalur impor/susun.
@@ -172,14 +174,34 @@ class ScheduleController extends Controller
             return CsvStream::download('templat-jadwal-sicma.csv', [], $imports->templateRows(), ';');
         }
 
-        return response()->streamDownload(function () use ($imports): void {
-            $spreadsheet = $imports->templateSpreadsheet();
+        $spreadsheet = $imports->templateSpreadsheet();
+        $obLevel = ob_get_level();
+        ob_start();
+        try {
             $writer = new Xlsx($spreadsheet);
             $writer->save('php://output');
+            $content = ob_get_clean();
+        } catch (Throwable $exception) {
+            if (ob_get_level() > $obLevel) {
+                ob_end_clean();
+            }
+
+            throw $exception;
+        } finally {
             $spreadsheet->disconnectWorksheets();
-        }, 'templat-jadwal-sicma.xlsx', [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
+        }
+
+        if ($content === false) {
+            throw new RuntimeException('Gagal menyiapkan file templat Excel.');
+        }
+
+        return response()->streamDownload(
+            static function () use ($content): void {
+                echo $content;
+            },
+            'templat-jadwal-sicma.xlsx',
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+        );
     }
 
     /**

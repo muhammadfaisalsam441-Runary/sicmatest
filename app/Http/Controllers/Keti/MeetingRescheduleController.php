@@ -180,7 +180,9 @@ class MeetingRescheduleController extends Controller
                 'ke_tanggal' => $start->toDateString(),
                 'jam' => $start->format('H:i'),
                 'dosen' => $lecturerIds,
-            ]))->with('reschedule_error', ['code' => $exception->errorCode, 'message' => $exception->getMessage()]);
+            ]))
+                ->with('reschedule_error', ['code' => $exception->errorCode, 'message' => $exception->getMessage()])
+                ->with('toast', ['type' => 'error', 'title' => 'Pemindahan jadwal belum berhasil', 'message' => $exception->getMessage()]);
         }
 
         if ($request->expectsJson()) {
@@ -251,7 +253,9 @@ class MeetingRescheduleController extends Controller
                     'ke_tanggal' => $startAt->toDateString(),
                     'jam' => $startAt->format('H:i'),
                     'dosen' => $lecturerIds,
-                ]))->with('reschedule_error', ['code' => $exception->errorCode, 'message' => $exception->getMessage()]);
+                ]))
+                    ->with('reschedule_error', ['code' => $exception->errorCode, 'message' => $exception->getMessage()])
+                    ->with('toast', ['type' => 'error', 'title' => 'Pemindahan jadwal belum berhasil', 'message' => $exception->getMessage()]);
             }
 
             return redirect()->route('keti.my-class', ['tanggal' => $data['original_date']])

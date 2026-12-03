@@ -52,8 +52,18 @@ class CohortLifecycleController extends Controller
 
         if ($request->wantsJson()) {
             return response()->json([
-                'message' => "Angkatan {$cohortYear} berhasil diluluskan & diarsipkan",
+                'message' => $result['archived_classes_count'] === 0
+                    ? "Tidak ada kelas pada Angkatan {$cohortYear} yang diarsipkan"
+                    : "Angkatan {$cohortYear} berhasil diluluskan & diarsipkan",
                 'result' => $result,
+            ]);
+        }
+
+        if ($result['archived_classes_count'] === 0) {
+            return to_route('admin.academic.index', ['tab' => 'kelas'])->with('toast', [
+                'type' => 'warning',
+                'title' => "Tidak ada kelas pada Angkatan {$cohortYear} yang diarsipkan",
+                'message' => 'Tidak ditemukan kelas aktif atau terdaftar untuk angkatan tersebut.',
             ]);
         }
 
@@ -116,8 +126,18 @@ class CohortLifecycleController extends Controller
 
         if ($request->wantsJson()) {
             return response()->json([
-                'message' => "Angkatan {$targetCohortYear} berhasil dibuka",
+                'message' => $result['created_count'] === 0
+                    ? "Tidak ada kelas baru yang dibuat untuk Angkatan {$targetCohortYear}"
+                    : "Angkatan {$targetCohortYear} berhasil dibuka",
                 'result' => $result,
+            ]);
+        }
+
+        if ($result['created_count'] === 0) {
+            return to_route('admin.academic.index', ['tab' => 'kelas'])->with('toast', [
+                'type' => 'warning',
+                'title' => "Tidak ada kelas baru yang dibuat untuk Angkatan {$targetCohortYear}",
+                'message' => 'Seluruh kelas yang dipilih sudah ada atau tidak ada templat kelas yang tersedia.',
             ]);
         }
 

@@ -175,14 +175,71 @@ export function installPortalNavigation(Alpine, renderIcons) {
 
     let lastSignature = pageSignature(document);
 
+    function httpErrorCopy(status, response, isForm) {
+        switch (status) {
+            case 403:
+                return {
+                    title: 'Akses ditolak',
+                    message: isForm
+                        ? 'Akunmu tidak memiliki izin untuk melakukan tindakan ini.'
+                        : 'Akunmu tidak memiliki izin untuk membuka halaman ini.',
+                };
+            case 404:
+                return {
+                    title: 'Halaman tidak ditemukan',
+                    message: isForm
+                        ? 'Tujuan formulir tidak ditemukan atau data sudah dihapus.'
+                        : 'Halaman atau data yang diminta tidak tersedia atau sudah dihapus.',
+                };
+            case 413:
+                return {
+                    title: 'Ukuran berkas terlalu besar',
+                    message: 'Ukuran berkas atau data yang dikirim melebihi batas maksimal server. Perkecil berkas lalu coba lagi.',
+                };
+            case 419:
+                return {
+                    title: 'Sesi formulir kedaluwarsa',
+                    message: 'Muat ulang halaman sebelum mencoba kembali.',
+                };
+            case 429: {
+                const retryRaw = response?.headers?.get?.('Retry-After');
+                const retrySeconds = retryRaw ? Number.parseInt(retryRaw, 10) : NaN;
+                const retryNote = Number.isFinite(retrySeconds) && retrySeconds > 0
+                    ? ` Tunggu ${retrySeconds} detik sebelum mencoba kembali.`
+                    : ' Tunggu sebentar sebelum mencoba kembali.';
+                return {
+                    title: 'Terlalu banyak percobaan',
+                    message: `Permintaan dikirim terlalu cepat.${retryNote}`,
+                };
+            }
+            case 500:
+            case 502:
+            case 503:
+            case 504:
+                return {
+                    title: 'Gangguan server',
+                    message: isForm
+                        ? 'Terjadi gangguan di server saat memproses permintaan. Isian formulirmu tetap tersedia; silakan coba lagi.'
+                        : 'Server sedang mengalami gangguan atau pemeliharaan. Silakan coba beberapa saat lagi.',
+                };
+            default:
+                return {
+                    title: isForm ? 'Permintaan belum berhasil' : 'Halaman belum dapat dimuat',
+                    message: isForm
+                        ? 'Isian formulirmu tetap tersedia; silakan coba lagi.'
+                        : 'Terjadi kendala saat memuat halaman. Silakan coba lagi.',
+                };
+        }
+    }
+
     async function render(next, url, options, previous) {
         if (next.body.dataset.portal !== document.body.dataset.portal
             || next.body.dataset.portalUser !== document.body.dataset.portalUser
             || assetKey(next) !== assetKey(document)) {
-            if (options.silent) return;
+            if (options.silent) return false;
             pages.clear();
             location.assign(url);
-            return;
+            return true;
         }
 
         const csrf = next.querySelector('meta[name="csrf-token"]');
@@ -192,7 +249,8 @@ export function installPortalNavigation(Alpine, renderIcons) {
         const nextSignature = pageSignature(next);
 
         if (options.silent) {
-            if (!canBackgroundRefresh(document) || nextSignature === lastSignature) return;
+            if (!canBackgroundRefresh(document)) return false;
+            if (nextSignature === lastSignature) return true;
             const currentMain = document.querySelector('main');
             const nextMain = next.querySelector('main');
             const currentHeader = document.querySelector('header');
@@ -208,8 +266,9 @@ export function installPortalNavigation(Alpine, renderIcons) {
                 document.title = next.title;
                 rendering = false;
                 document.dispatchEvent(new CustomEvent('sicma:refreshed'));
-                return;
+                return true;
             }
+            return false;
         }
 
         const { state, point } = navigationState(currentUrl, url, options, previous, pages.get(url));
@@ -244,7 +303,9 @@ export function installPortalNavigation(Alpine, renderIcons) {
             }
             rendering = false;
             rememberHistory(point);
-            document.dispatchEvent(new CustomEvent('sicma:navigated'));
+            document.dispatchEvent(new CustomEvent('sicma:navigated', {
+                detail: { failed, fromForm: Boolean(options.form) },
+            }));
         };
 
         const focusViewTarget = () => {
@@ -276,6 +337,8 @@ export function installPortalNavigation(Alpine, renderIcons) {
             applyDomUpdate();
             focusViewTarget();
         }
+
+        return true;
     }
 
     async function visit(url, options = {}) {
@@ -289,12 +352,11 @@ export function installPortalNavigation(Alpine, renderIcons) {
                 const cached = prefetched.get(url);
                 if (cached && Date.now() - cached.time < 8000) {
                     const resolved = await cached.promise;
-                    if (request !== active) return;
+                    if (request !== active) return false;
                     if (resolved) {
                         prefetched.delete(url);
                         const next = new DOMParser().parseFromString(resolved.html, 'text/html');
-                        await render(next, resolved.finalUrl, options, previous);
-                        return;
+                        return await render(next, resolved.finalUrl, options, previous);
                     }
                 }
             }
@@ -304,61 +366,98 @@ export function installPortalNavigation(Alpine, renderIcons) {
                 credentials: 'same-origin', signal: active.controller.signal,
                 headers: { Accept: options.form ? 'text/html, application/json;q=0.9' : 'text/html' },
             });
-            if (request !== active) return;
+            if (request !== active) return false;
             if (response.status === 401) {
-                if (options.silent) return;
+                if (options.silent) return false;
                 pages.clear();
-                location.assign(document.body.dataset.loginUrl);
-                return;
+                location.assign(document.body.dataset.loginUrl || '/masuk');
+                return false;
             }
             const type = response.headers.get('Content-Type') || '';
             if (type.includes('application/json')) {
                 const data = await response.json();
                 if (!response.ok) {
                     if (options.form) {
-                        showErrors(options.form, data);
+                        if (response.status === 422 || data.errors) {
+                            showErrors(options.form, data);
+                        } else {
+                            const copy = httpErrorCopy(response.status, response, true);
+                            notice(data.message || copy.message, options.form, false, copy.title);
+                        }
                         options.form.dispatchEvent(new CustomEvent('sicma:form-error', { bubbles: true, detail: data }));
                     } else if (!options.silent) {
-                        notice(data.message || '', null, false, 'Halaman belum dapat dimuat');
+                        const copy = httpErrorCopy(response.status, response, false);
+                        notice(data.message || copy.message, null, false, copy.title);
                     }
-                    return;
+                    return false;
                 }
                 request = null;
                 const destination = new URL(data.redirect_url || currentUrl, location.href);
                 if (destination.origin !== location.origin || !['http:', 'https:'].includes(destination.protocol)) {
                     notice('Tujuan halaman tidak dapat dibuka.', options.form, 'warning', 'Perubahan tersimpan');
-                    return;
+                    return false;
                 }
-                await visit(destination.href, { history: 'replace', keepScroll: true, submitted: options.submitted });
+                const ok = await visit(destination.href, { history: 'replace', keepScroll: true, submitted: options.submitted });
                 notice('', null, true, data.message || 'Perubahan berhasil disimpan.');
-                return;
+                return ok;
             }
             if (!response.ok) {
                 if (!options.silent) {
-                    if (response.status === 419) {
-                        notice('Muat ulang halaman sebelum mencoba kembali.', options.form, false, 'Sesi formulir kedaluwarsa');
-                    } else {
-                        notice('Isian formulirmu tetap tersedia; silakan coba lagi.', options.form, false, 'Permintaan belum berhasil');
-                    }
+                    const copy = httpErrorCopy(response.status, response, Boolean(options.form));
+                    notice(copy.message, options.form, false, copy.title);
                 }
-                return;
+                if (options.form) {
+                    options.form.dispatchEvent(new CustomEvent('sicma:form-error', {
+                        bubbles: true,
+                        detail: { status: response.status },
+                    }));
+                }
+                return false;
             }
             if (!type.includes('text/html') || response.headers.get('Content-Disposition')?.includes('attachment')) {
-                if (!options.silent) location.assign(response.url || url);
-                return;
+                if (!options.silent) {
+                    location.assign(response.url || url);
+                    return true;
+                }
+                return false;
             }
             const html = await response.text();
-            if (request !== active) return;
+            if (request !== active) return false;
             const next = new DOMParser().parseFromString(html, 'text/html');
-            await render(next, response.url || url, options, previous);
+            return await render(next, response.url || url, options, previous);
         } catch (error) {
-            if (error.name !== 'AbortError' && !options.silent) {
+            if (error.name !== 'AbortError') {
+                if (!options.silent) {
+                    if (navigator?.onLine === false) {
+                        notice(
+                            options.form
+                                ? 'Periksa koneksi internetmu lalu kirim ulang formulir.'
+                                : 'Periksa koneksi internetmu lalu coba muat ulang halaman.',
+                            options.form,
+                            false,
+                            'Koneksi internet terputus',
+                        );
+                    } else if (options.form) {
+                        notice(
+                            'Periksa koneksi dan data sebelum mencoba kembali.',
+                            options.form,
+                            false,
+                            'Hasil penyimpanan belum dapat dipastikan',
+                        );
+                    } else {
+                        notice(
+                            'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.',
+                            null,
+                            false,
+                            'Koneksi ke server gagal',
+                        );
+                    }
+                }
                 if (options.form) {
-                    notice('Periksa koneksi dan data sebelum mencoba kembali.', options.form, false, 'Hasil penyimpanan belum dapat dipastikan');
-                } else {
-                    notice('Isianmu tetap tersedia; silakan coba lagi.', null, false, 'Halaman belum dapat dimuat');
+                    options.form.dispatchEvent(new CustomEvent('sicma:form-error', { bubbles: true }));
                 }
             }
+            return false;
         } finally {
             if (request === active) {
                 request = null;
@@ -402,11 +501,18 @@ export function installPortalNavigation(Alpine, renderIcons) {
         const data = new FormData(form, submitter);
         if (method === 'GET') {
             url.search = new URLSearchParams(Array.from(data, ([key, value]) => [key, value instanceof File ? value.name : value])).toString();
-            await visit(url.href, {
-                keepScroll: url.pathname === location.pathname,
-                submitted: formKey(form),
-                modal: form.closest('[data-modal-name]')?.dataset.modalName,
-            });
+            try {
+                const ok = await visit(url.href, {
+                    keepScroll: url.pathname === location.pathname,
+                    submitted: formKey(form),
+                    modal: form.closest('[data-modal-name]')?.dataset.modalName,
+                });
+                if (!ok) {
+                    form.dispatchEvent(new CustomEvent('sicma:form-error', { bubbles: true }));
+                }
+            } finally {
+                form.dispatchEvent(new CustomEvent('sicma:form-complete', { bubbles: true }));
+            }
             return;
         }
         const externalButtons = form.id
@@ -453,15 +559,14 @@ export function installPortalNavigation(Alpine, renderIcons) {
         void visit(location.href, { history: 'pop', scroll: pages.get(location.href)?.scroll || event.state?.sicmaScroll });
     });
 
-    function refresh() {
+    async function refresh() {
         if (request || rendering || !canBackgroundRefresh(document)) return false;
         pendingRealtimeRefresh = false;
-        const activeVisit = visit(currentUrl, { history: 'replace', keepScroll: true, silent: true });
-        return typeof activeVisit?.finally === 'function'
-            ? activeVisit.finally(() => {
-                if (pendingRealtimeRefresh && canBackgroundRefresh(document)) void refresh();
-            })
-            : activeVisit;
+        const ok = await visit(currentUrl, { history: 'replace', keepScroll: true, silent: true });
+        if (pendingRealtimeRefresh && canBackgroundRefresh(document)) {
+            void refresh();
+        }
+        return Boolean(ok);
     }
 
     function triggerRealtimeRefresh(delay = 80) {

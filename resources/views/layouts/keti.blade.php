@@ -5,7 +5,7 @@
     <head>
         @include('layouts.partials.head', ['title' => trim($__env->yieldContent('title')) ?: null])
     </head>
-    <body class="min-h-dvh" data-portal="keti" data-portal-user="{{ auth()->id() }}" data-login-url="{{ route('login') }}" data-validation-errors="{{ $errors->any() ? 'true' : 'false' }}">
+    <body class="min-h-dvh" data-portal="keti" data-portal-user="{{ auth()->id() }}" data-login-url="{{ route('login') }}" data-validation-errors="{{ collect($errors->getBags())->contains(fn ($bag): bool => $bag->any()) ? 'true' : 'false' }}">
         <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[70] focus:rounded-control focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg">
             Lewati ke konten utama
         </a>
@@ -123,8 +123,8 @@
             </div>
         </div>
 
-        <x-toast fallback-error />
         <x-splash-screen />
         @stack('dialogs')
+        <x-toast fallback-error />
     </body>
 </html>

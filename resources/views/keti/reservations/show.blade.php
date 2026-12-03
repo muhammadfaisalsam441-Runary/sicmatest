@@ -23,6 +23,8 @@
     if ($reschedule && $status === ReservationStatus::Booked) {
         [$title, $subtitle] = ['Pertemuan berhasil dipindahkan', 'Kuliah pengganti siap digunakan.'];
     }
+    $isReportError = $errors->has('issue') || old('form_context') === 'report';
+    $isCheckinError = $errors->has('photo') || ($errors->has('note') && ! $isReportError);
 @endphp
 
 @section('title', $title)
@@ -31,9 +33,13 @@
     <div class="flex flex-col gap-6"
          @if ($status->isActive()) x-data="statusPolling({ url: @js(route('keti.reservations.status', $reservation)), interval: {{ (int) config('sicma.polling_seconds') * 1000 }}, version: {{ $reservation->lock_version }}, status: @js($status->value) })" @endif>
         <x-page-header :title="$title" :subtitle="$subtitle" />
-        @if ($errors->has('photo') || $errors->has('note'))
+        @if ($isCheckinError)
             <x-info-box title="Check-in foto belum berhasil" variant="danger" role="alert">
                 <p>{{ $errors->first('photo') ?: $errors->first('note') }}</p>
+            </x-info-box>
+        @elseif ($isReportError)
+            <x-info-box title="Laporan kendala belum terkirim" variant="danger" role="alert">
+                <p>{{ $errors->first('issue') ?: $errors->first('note') }}</p>
             </x-info-box>
         @endif
         @if ($reschedule)
@@ -205,8 +211,8 @@
 
 @push('dialogs')
     @if ($status === ReservationStatus::Booked && $canManage && ! $academicBookingBlocked && ($canCheckIn ?? false))
-        <x-modal name="mulai-gunakan-foto" title="Check-in Foto Ruangan" width="max-w-md" :show="$errors->has('photo') || $errors->has('note')">
-            <form method="POST" action="{{ route('keti.reservations.start', $reservation) }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput()" class="flex flex-col gap-4">
+        <x-modal name="mulai-gunakan-foto" title="Check-in Foto Ruangan" width="max-w-md" :show="$isCheckinError">
+            <form method="POST" action="{{ route('keti.reservations.start', $reservation) }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput({ maxKb: {{ (int) config('sicma.checkin.max_photo_kb', 5120) }} })" class="flex flex-col gap-4">
                 @csrf
                 <p class="text-sm text-muted">Ambil atau unggah foto kondisi ruangan <strong class="text-ink">{{ $room->name }}</strong> untuk memulai penggunaan.</p>
 
@@ -222,8 +228,11 @@
                            capture="environment"
                            @if (config('sicma.checkin.require_photo_for_reservation', true)) required @endif
                            @change="onFileChange($event)"
+                           :aria-invalid="errorMessage ? 'true' : null"
+                           :class="errorMessage ? 'border-danger' : 'border-muted/75'"
                            class="block w-full rounded-control border border-muted/75 bg-surface px-3 py-2.5 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary-soft/80">
                     <p class="text-xs text-muted">Format JPG, PNG, atau WebP • Maksimal {{ number_format((int) config('sicma.checkin.max_photo_kb', 5120) / 1024, 0) }} MB.</p>
+                    <p x-show="errorMessage" x-cloak x-text="errorMessage" class="text-xs font-medium text-danger" role="alert"></p>
                     @error('photo')
                         <p class="text-xs font-medium text-danger">{{ $message }}</p>
                     @enderror
@@ -308,15 +317,18 @@
                 </div>
             </form>
         </x-modal>
-        <x-modal name="lapor-kendala" width="max-w-md">
+        <x-modal name="lapor-kendala" width="max-w-md" :show="$isReportError">
             <form method="POST" action="{{ route('keti.reservations.report', $reservation) }}" class="flex flex-col gap-4">
                 @csrf
+                <input type="hidden" name="form_context" value="report">
                 <h2 class="text-xl font-semibold">Lapor kendala</h2>
                 <p class="text-sm text-muted">Pilih kendala fasilitas yang kamu temukan. Laporan akan dicatat untuk pengelola.</p>
                 <x-field label="{{ $room->name }}" name="issue">
                     <x-select name="issue" :options="collect(config('sicma.facility_issues'))->mapWithKeys(fn ($issue) => [$issue => $issue])" required />
                 </x-field>
-                <x-field label="Catatan (opsional)" name="note"><x-textarea name="note" rows="2" /></x-field>
+                <x-field label="Catatan (opsional)" name="note" for="report-issue-note">
+                    <x-textarea id="report-issue-note" name="note" rows="2" maxlength="300" />
+                </x-field>
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <x-button variant="secondary" class="min-h-11 w-full" x-on:click="$dispatch('close-modal', 'lapor-kendala')">Batal</x-button>
                     <x-button type="submit" class="min-h-11 w-full">Kirim laporan</x-button>

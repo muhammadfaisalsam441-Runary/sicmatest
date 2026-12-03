@@ -1,3 +1,5 @@
+import { notifyToast } from '../navigation/form-state.js';
+
 /**
  * Buat salinan mendalam untuk data tabel yang dapat diedit agar bisa dibatalkan.
  */
@@ -62,7 +64,15 @@ export function submitBatch(component, prepare) {
  */
 export function fillPositiveField(records, ids, field, rawValue, { onlyEmpty = false } = {}) {
     const val = Number(rawValue);
-    if (!val || val <= 0) return;
+    if (!Number.isFinite(val) || val <= 0) {
+        notifyToast({
+            type: 'warning',
+            title: 'Nilai belum valid',
+            message: 'Masukkan angka lebih dari 0 sebelum mengisi massal.',
+            scope: 'form',
+        });
+        return;
+    }
     ids.forEach((id) => {
         const record = records[id];
         if (!record) return;

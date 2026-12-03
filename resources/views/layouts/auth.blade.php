@@ -3,7 +3,7 @@
     <head>
         @include('layouts.partials.head', ['title' => trim($__env->yieldContent('title')) ?: null])
     </head>
-    <body class="min-h-dvh" data-portal="auth">
+    <body class="min-h-dvh" data-portal="auth" data-portal-user="{{ auth()->id() ?? '' }}" data-login-url="{{ route('login') }}" data-validation-errors="{{ collect($errors->getBags())->contains(fn ($bag): bool => $bag->any()) ? 'true' : 'false' }}">
         <div class="grid min-h-dvh grid-cols-1 lg:grid-cols-[41%_1fr] grid-rows-[auto_1fr] lg:grid-rows-none">
             <aside class="relative flex flex-col justify-between gap-2 overflow-hidden bg-primary px-4 py-3.5 text-white sm:gap-3 sm:px-8 sm:py-6 lg:gap-0 lg:px-14 lg:py-14 sicma-safe-top">
                 <x-ambient-backdrop variant="auth" />
@@ -47,8 +47,8 @@
             </main>
         </div>
 
-        <x-toast />
         <x-splash-screen />
         @stack('dialogs')
+        <x-toast fallback-error />
     </body>
 </html>

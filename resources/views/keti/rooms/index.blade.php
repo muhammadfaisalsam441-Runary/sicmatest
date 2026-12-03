@@ -19,14 +19,24 @@
         <search x-data="{ filtersOpen: false }">
             <form method="GET" action="{{ route('keti.rooms.index') }}" class="flex flex-col gap-2.5 rounded-card border border-border bg-surface p-3 sm:p-4 lg:flex-row lg:items-center lg:gap-3">
                 <div class="grid grid-cols-[1fr_auto_auto] items-center gap-2 lg:contents">
-                    <label class="relative min-w-0 lg:flex-1">
-                        <span class="sr-only">Cari nama ruangan</span>
-                        <i data-lucide="search" aria-hidden="true" class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted"></i>
-                        <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Cari nama ruangan"
-                               autocorrect="off" autocapitalize="none" spellcheck="false"
-                               @input.debounce.400ms="$el.form.requestSubmit()"
-                               class="min-h-11 w-full rounded-control border border-muted/60 py-2.5 pr-3 pl-10 text-base focus:border-primary focus:ring-2 focus:ring-primary/15 focus:outline-none sm:text-sm">
-                    </label>
+                    <div class="flex min-w-0 flex-col gap-1 lg:flex-1">
+                        <label class="relative min-w-0">
+                            <span class="sr-only">Cari nama ruangan</span>
+                            <i data-lucide="search" aria-hidden="true" class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted"></i>
+                            <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Cari nama ruangan"
+                                   maxlength="60"
+                                   autocorrect="off" autocapitalize="none" spellcheck="false"
+                                   @input.debounce.400ms="$el.form.requestSubmit()"
+                                   @class([
+                                       'min-h-11 w-full rounded-control border py-2.5 pr-3 pl-10 text-base focus:border-primary focus:ring-2 focus:ring-primary/15 focus:outline-none sm:text-sm',
+                                       'border-danger' => $errors->has('q'),
+                                       'border-muted/60' => ! $errors->has('q'),
+                                   ])>
+                        </label>
+                        @error('q')
+                            <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                        @enderror
+                    </div>
                     <button type="button"
                             x-on:click="filtersOpen = ! filtersOpen"
                             aria-controls="keti-rooms-filters"

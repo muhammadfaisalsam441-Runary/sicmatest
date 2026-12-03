@@ -68,6 +68,10 @@
          @keti-open-detail.window="openDetail($event.detail)">
         <x-page-header title="Akun Keti" />
 
+        @if ($errors->any())
+            <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+        @endif
+
         <x-card padding="p-4" class="admin-table-card flex flex-col gap-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -322,6 +326,24 @@
         @endif
 
         <x-modal name="application-detail" aria-label="Detail pengajuan akun Keti" width="max-w-[480px]">
+            <template x-if="!activeApp">
+                <div class="flex flex-col gap-4">
+                    <div class="flex items-start justify-between gap-4">
+                        <h2 class="text-xl font-semibold text-ink">Detail pengajuan akun Keti</h2>
+                        <button type="button" x-on:click="$dispatch('close-modal', 'application-detail')" aria-label="Tutup dialog" class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                            <i data-lucide="x" class="size-5" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    @if ($errors->any())
+                        <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+                    @else
+                        <p class="text-sm text-muted">Data pengajuan tidak lagi tersedia. Silakan tutup dialog dan pilih pengajuan kembali.</p>
+                    @endif
+                    <div class="flex justify-end">
+                        <x-button variant="secondary" x-on:click="$dispatch('close-modal', 'application-detail')">Tutup</x-button>
+                    </div>
+                </div>
+            </template>
             <template x-if="activeApp">
                 <div class="flex flex-col gap-4">
                     <div class="flex items-start justify-between gap-4">
@@ -330,6 +352,10 @@
                             <i data-lucide="x" class="size-5" aria-hidden="true"></i>
                         </button>
                     </div>
+
+                    @if ($errors->any())
+                        <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+                    @endif
 
                     <div class="flex flex-col gap-1 text-sm">
                         <span x-show="activeApp.status !== 'pending'" class="text-base font-semibold text-ink" x-text="activeApp.name"></span>
@@ -429,9 +455,24 @@
         </x-modal>
 
         <x-modal name="application-decline" title="Tindak lanjut pengajuan" width="max-w-[480px]">
+            <template x-if="!activeApp">
+                <div class="flex flex-col gap-4">
+                    @if ($errors->any())
+                        <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+                    @else
+                        <p class="text-sm text-muted">Data pengajuan tidak lagi tersedia. Silakan tutup dialog dan pilih pengajuan kembali.</p>
+                    @endif
+                    <div class="flex justify-end">
+                        <x-button variant="secondary" x-on:click="$dispatch('close-modal', 'application-decline')">Tutup</x-button>
+                    </div>
+                </div>
+            </template>
             <template x-if="activeApp">
                 <form method="POST" :action="declineMode === 'revise' ? activeApp.reviseUrl : activeApp.rejectUrl" class="flex flex-col gap-4">
                     @csrf
+                    @if ($errors->any())
+                        <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+                    @endif
                     <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <label class="flex cursor-pointer items-start gap-2 rounded-control border p-3 text-xs transition"
                                :class="declineMode === 'reject' ? 'border-danger bg-danger-soft/40 text-ink' : 'border-border bg-surface text-muted'">

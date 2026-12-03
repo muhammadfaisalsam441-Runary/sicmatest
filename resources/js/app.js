@@ -81,15 +81,19 @@ Alpine.data('sicmaToast', sicmaToast);
 
 async function bootPortal() {
     const portal = document.body?.dataset?.portal;
-    if (portal === 'admin') {
-        const { registerAdminPortal } = await import('./portals/admin.js');
-        registerAdminPortal(Alpine);
-    } else if (portal === 'keti') {
-        const { registerKetiPortal } = await import('./portals/keti.js');
-        registerKetiPortal(Alpine);
+    try {
+        if (portal === 'admin') {
+            const { registerAdminPortal } = await import('./portals/admin.js');
+            registerAdminPortal(Alpine);
+        } else if (portal === 'keti') {
+            const { registerKetiPortal } = await import('./portals/keti.js');
+            registerKetiPortal(Alpine);
+        }
+    } catch (error) {
+        console.error('Gagal memuat modul portal:', error);
+    } finally {
+        Alpine.start();
     }
-
-    Alpine.start();
 }
 
 void bootPortal();

@@ -45,6 +45,11 @@
             {{ $slot }}
         </div>
 
+        @php($dialogError = isset($errors) ? collect($errors->getBags())->flatMap->all()->first() : null)
+        @if ($dialogError)
+            <x-alert variant="danger">{{ $dialogError }}</x-alert>
+        @endif
+
         @if ($reason)
             @php($reasonId = $name.'-reason')
             <x-field :label="$reason" name="reason" :for="$reasonId" error-key="reason" :required="$reasonRequired">

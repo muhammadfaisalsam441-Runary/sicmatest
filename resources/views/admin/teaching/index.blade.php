@@ -23,7 +23,7 @@
          x-effect="document.body.classList.toggle('overflow-hidden', quickModalOpen || batchModalOpen || rekapModalOpen)"
          :data-editing="(quickModalOpen || batchModalOpen || rekapModalOpen || selectedIds.length > 0) ? 'true' : null"
          @keydown.escape.window="if (quickModalOpen) { quickModalOpen = false } else if (batchModalOpen) { batchModalOpen = false } else if (rekapModalOpen) { rekapModalOpen = false }"
-         @sicma:navigated.document="quickModalOpen = false; batchModalOpen = false; rekapModalOpen = false">
+         @sicma:navigated.document="if (! $event.detail?.failed) { quickModalOpen = false; batchModalOpen = false; rekapModalOpen = false; }">
         <x-page-header title="Pembagian mengajar dan beban SKS">
             @if ($period)
                 <x-slot:actions>
@@ -195,7 +195,7 @@
                                 $teamPayload = $offering->teachingAssignments->map(fn ($a) => [
                                     'id' => $a->id,
                                     'lecturer_id' => $a->lecturer_id,
-                                    'lecturer_name' => $a->lecturer->name,
+                                    'lecturer_name' => $a->lecturer?->name ?? 'Dosen dihapus',
                                     'role' => $a->role->value,
                                     'role_label' => $a->role === TeachingRole::Lead ? 'Pengampu' : 'Mitra',
                                     'phase' => $a->phase->value,
@@ -277,7 +277,7 @@
                                     @if ($leadAssignment)
                                         <div class="flex items-center gap-1.5 flex-wrap">
                                             @if ($leadAssignment->is_locked)
-                                                <span class="font-semibold text-ink text-sm">{{ $leadAssignment->lecturer->name }}</span>
+                                                <span class="font-semibold text-ink text-sm">{{ $leadAssignment->lecturer?->name ?? 'Dosen dihapus' }}</span>
                                                 <span title="Penugasan dikunci" class="text-primary inline-flex items-center">
                                                     <i data-lucide="lock" class="size-3.5" aria-hidden="true"></i>
                                                 </span>
@@ -286,7 +286,7 @@
                                                         @click="openEditAssignment(@js($offeringPayload), @js($leadPayload))"
                                                         class="font-semibold text-ink text-sm hover:text-primary hover:underline text-left cursor-pointer"
                                                         title="Klik untuk mengubah dosen pengampu atau fase pertemuan">
-                                                    {{ $leadAssignment->lecturer->name }}
+                                                    {{ $leadAssignment->lecturer?->name ?? 'Dosen dihapus' }}
                                                 </button>
                                             @endif
                                             <span class="inline-flex items-center rounded bg-page px-1.5 py-0.5 text-[11px] font-medium text-muted border border-border whitespace-nowrap">
@@ -317,7 +317,7 @@
                                                 @endphp
                                                 <div class="flex items-center gap-1.5 flex-wrap">
                                                     @if ($partnerAssignment->is_locked)
-                                                        <span class="font-medium text-ink text-xs">{{ $partnerAssignment->lecturer->name }}</span>
+                                                        <span class="font-medium text-ink text-xs">{{ $partnerAssignment->lecturer?->name ?? 'Dosen dihapus' }}</span>
                                                         <span title="Penugasan dikunci" class="text-primary inline-flex items-center">
                                                             <i data-lucide="lock" class="size-3" aria-hidden="true"></i>
                                                         </span>
@@ -326,7 +326,7 @@
                                                                 @click="openEditAssignment(@js($offeringPayload), @js($partnerPayload))"
                                                                 class="font-medium text-ink text-xs hover:text-primary hover:underline text-left cursor-pointer"
                                                                 title="Klik untuk mengubah dosen mitra atau fase pertemuan">
-                                                            {{ $partnerAssignment->lecturer->name }}
+                                                            {{ $partnerAssignment->lecturer?->name ?? 'Dosen dihapus' }}
                                                         </button>
                                                     @endif
                                                     <span class="inline-flex items-center rounded bg-page px-1.5 py-0.5 text-[10px] font-medium text-muted border border-border whitespace-nowrap">

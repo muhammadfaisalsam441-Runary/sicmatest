@@ -37,7 +37,7 @@
                             @endif
                             <button type="button"
                                     x-data
-                                    x-on:click="$dispatch('open-label-draft', { versionNo: {{ $version->version_no }}, label: @js($version->label ?? ''), action: @js(route('admin.drafts.label', $version)) }); $dispatch('open-modal', 'label-draft-modal')"
+                                    x-on:click="$dispatch('open-label-draft', { versionId: {{ $version->id }}, versionNo: {{ $version->version_no }}, label: @js($version->label ?? ''), action: @js(route('admin.drafts.label', $version)) }); $dispatch('open-modal', 'label-draft-modal')"
                                     class="inline-flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition hover:bg-surface hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                                     aria-label="Ubah label Draf v{{ $version->version_no }}"
                                     title="Ubah label draf">
@@ -112,6 +112,11 @@
 
 @push('dialogs')
     @if ($versions->isNotEmpty())
+        @php
+            $reopenLabelVersion = $errors->has('label') && old('draft_id')
+                ? $versions->firstWhere('id', (int) old('draft_id'))
+                : null;
+        @endphp
         <x-modal name="archive-draft-modal" width="max-w-md" labelled-by="archive-draft-inspections-title">
             <form method="POST"
                   x-data="{ versionNo: null, action: '', isActive: false, submitting: false }"
@@ -155,10 +160,16 @@
             </form>
         </x-modal>
 
-        <x-modal name="label-draft-modal" width="max-w-md" labelled-by="label-draft-modal-title">
+        <x-modal name="label-draft-modal" width="max-w-md" labelled-by="label-draft-modal-title" :show="$reopenLabelVersion !== null">
             <form method="POST"
-                  x-data="{ versionNo: null, label: '', action: '', submitting: false }"
-                  x-on:open-label-draft.window="versionNo = $event.detail.versionNo; label = $event.detail.label ?? ''; action = $event.detail.action; submitting = false; $nextTick(() => $refs.labelInput?.focus())"
+                  x-data="{
+                      versionId: @js($reopenLabelVersion?->id),
+                      versionNo: @js($reopenLabelVersion?->version_no),
+                      label: @js($reopenLabelVersion ? old('label', $reopenLabelVersion->label ?? '') : ''),
+                      action: @js($reopenLabelVersion ? route('admin.drafts.label', $reopenLabelVersion) : ''),
+                      submitting: false,
+                  }"
+                  x-on:open-label-draft.window="versionId = $event.detail.versionId ?? null; versionNo = $event.detail.versionNo; label = $event.detail.label ?? ''; action = $event.detail.action; submitting = false; $nextTick(() => $refs.labelInput?.focus())"
                   x-bind:action="action"
                   x-on:submit="if (!action || submitting) { $event.preventDefault(); return; } submitting = true"
                   x-on:sicma:form-error.window="submitting = false"
@@ -166,6 +177,8 @@
                   class="flex flex-col gap-5">
                 @csrf
                 @method('PATCH')
+                <input type="hidden" name="form" value="label_draft">
+                <input type="hidden" name="draft_id" x-bind:value="versionId ?? ''">
                 <input type="hidden" name="redirect" value="inspections">
 
                 <div class="flex items-start justify-between gap-4">
@@ -180,30 +193,46 @@
                     </button>
                 </div>
 
-                <div class="flex flex-col gap-1.5">
-                    <h2 id="label-draft-modal-title" class="text-xl font-semibold text-ink">
-                        Label Draf v<span x-text="versionNo"></span>
-                    </h2>
-                    <p class="text-sm leading-relaxed text-muted">
-                        Beri nama singkat agar skenario draf mudah dibandingkan. Kosongkan untuk menghapus label.
-                    </p>
+                <div x-show="!action" x-cloak class="flex flex-col gap-4">
+                    <x-alert variant="warning" title="Draf belum dipilih">
+                        Tutup dialog ini lalu klik ikon pensil pada draf yang ingin diberi label.
+                    </x-alert>
+                    @error('label')
+                        <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                    @enderror
+                    <x-button type="button" variant="secondary" x-on:click="$dispatch('close-modal', 'label-draft-modal')">Tutup</x-button>
                 </div>
 
-                <div class="flex flex-col gap-2">
-                    <label for="label-draft-inspections-input" class="text-sm font-medium text-ink">Label skenario</label>
-                    <input type="text"
-                           id="label-draft-inspections-input"
-                           name="label"
-                           x-model="label"
-                           x-ref="labelInput"
-                           maxlength="120"
-                           placeholder="Contoh: Opsi Pagi Padat, Lab Prioritas"
-                           class="w-full rounded-control border border-muted/75 bg-surface px-4 py-3 text-base sm:text-sm min-h-11 text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15">
-                </div>
+                <div x-show="action" class="flex flex-col gap-5">
+                    <div class="flex flex-col gap-1.5">
+                        <h2 id="label-draft-modal-title" class="text-xl font-semibold text-ink">
+                            Label Draf v<span x-text="versionNo"></span>
+                        </h2>
+                        <p class="text-sm leading-relaxed text-muted">
+                            Beri nama singkat agar skenario draf mudah dibandingkan. Kosongkan untuk menghapus label.
+                        </p>
+                    </div>
 
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <x-button type="button" variant="secondary" x-on:click="$dispatch('close-modal', 'label-draft-modal')">Batal</x-button>
-                    <x-button type="submit" x-bind:disabled="submitting">Simpan</x-button>
+                    <div class="flex flex-col gap-2">
+                        <label for="label-draft-inspections-input" class="text-sm font-medium text-ink">Label skenario</label>
+                        <input type="text"
+                               id="label-draft-inspections-input"
+                               name="label"
+                               x-model="label"
+                               x-ref="labelInput"
+                               x-bind:disabled="!action"
+                               maxlength="120"
+                               placeholder="Contoh: Opsi Pagi Padat, Lab Prioritas"
+                               class="w-full rounded-control border border-muted/75 bg-surface px-4 py-3 text-base sm:text-sm min-h-11 text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15">
+                        @error('label')
+                            <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                        @enderror
+                    </div>
+
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <x-button type="button" variant="secondary" x-on:click="$dispatch('close-modal', 'label-draft-modal')">Batal</x-button>
+                        <x-button type="submit" x-bind:disabled="!action || submitting">Simpan</x-button>
+                    </div>
                 </div>
             </form>
         </x-modal>

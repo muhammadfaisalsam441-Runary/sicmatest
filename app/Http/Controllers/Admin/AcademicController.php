@@ -153,6 +153,14 @@ class AcademicController extends Controller
         $this->audit->log('calendar_exception.created', $period, null, $request->validated());
         AvailabilityCache::bust();
 
+        if ($added === 0) {
+            return back()->with('toast', [
+                'type' => 'warning',
+                'title' => 'Tidak ada tanggal baru yang ditambahkan',
+                'message' => 'Seluruh tanggal yang dipilih sudah tercatat sebelumnya.',
+            ]);
+        }
+
         return back()->with('toast', ['type' => 'success', 'title' => "{$added} tanggal ditambahkan", 'message' => 'Jadwal resmi pada tanggal libur telah disinkronkan.']);
     }
 

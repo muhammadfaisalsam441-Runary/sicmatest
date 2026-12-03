@@ -17,6 +17,12 @@
     <div class="flex flex-col gap-6">
         <x-page-header title="Pindahkan pertemuan" subtitle="Pindahkan satu pertemuan ke jam lain yang kosong. Jadwal mingguan dari admin tidak berubah." />
 
+        @if ($errors->any())
+            <x-alert variant="danger" title="Pemindahan jadwal belum berhasil">
+                {{ $errors->first() }}
+            </x-alert>
+        @endif
+
         <x-card padding="p-4 sm:p-6" class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start sm:gap-6">
             <div class="flex min-w-0 flex-col gap-1">
                 <h2 class="text-xl font-semibold">{{ $session->title }}</h2>
@@ -56,6 +62,12 @@
                 @if ($team === [])
                     <p class="text-sm text-danger">Mata kuliah ini belum punya tim pengajar. Hubungi admin sebelum memindahkan.</p>
                 @endif
+                @error('lecturer_ids')
+                    <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                @enderror
+                @error('dosen')
+                    <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                @enderror
             </fieldset>
 
             <div class="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 md:grid-cols-3">
@@ -100,6 +112,17 @@
             @endif
         @elseif ($start)
             <div class="flex flex-col gap-4">
+                @if ($team === [])
+                    <x-alert variant="warning" title="Belum bisa memindahkan pertemuan">
+                        Mata kuliah ini belum memiliki tim pengajar. Hubungi admin terlebih dahulu sebelum memilih Kuliah Online atau ruang pengganti.
+                    </x-alert>
+                @endif
+                @error('start_at')
+                    <x-alert variant="danger">{{ $message }}</x-alert>
+                @enderror
+                @error('room_id')
+                    <x-alert variant="danger">{{ $message }}</x-alert>
+                @enderror
                 <div class="flex flex-col justify-between gap-4 rounded-card border border-primary/40 bg-primary-soft/30 p-4 sm:flex-row sm:items-center sm:px-5">
                     <div class="flex min-w-0 flex-col gap-0.5">
                         <span class="font-semibold text-ink">Kuliah Online (Tanpa Ruangan)</span>
@@ -121,7 +144,7 @@
                         @foreach ($selectedLecturerIds as $lecturerId)
                             <input type="hidden" name="lecturer_ids[]" value="{{ $lecturerId }}">
                         @endforeach
-                        <x-button type="submit" variant="soft" class="min-h-11 w-full sm:w-auto">Pilih Kuliah Online</x-button>
+                        <x-button type="submit" variant="soft" class="min-h-11 w-full sm:w-auto" :disabled="$team === []">Pilih Kuliah Online</x-button>
                     </form>
                 </div>
 
@@ -156,7 +179,7 @@
                             @foreach ($selectedLecturerIds as $lecturerId)
                                 <input type="hidden" name="lecturer_ids[]" value="{{ $lecturerId }}">
                             @endforeach
-                            <x-button type="submit" class="min-h-11 w-full sm:w-auto">Pindahkan ke sini</x-button>
+                            <x-button type="submit" class="min-h-11 w-full sm:w-auto" :disabled="$team === []">Pindahkan ke sini</x-button>
                         </form>
                     </div>
                 @empty
@@ -165,6 +188,17 @@
             </div>
         @elseif ($recommendations->isNotEmpty())
             <div class="flex flex-col gap-6">
+                @if ($team === [])
+                    <x-alert variant="warning" title="Belum bisa memindahkan pertemuan">
+                        Mata kuliah ini belum memiliki tim pengajar. Hubungi admin terlebih dahulu sebelum memilih Kuliah Online atau ruang pengganti.
+                    </x-alert>
+                @endif
+                @error('start_at')
+                    <x-alert variant="danger">{{ $message }}</x-alert>
+                @enderror
+                @error('room_id')
+                    <x-alert variant="danger">{{ $message }}</x-alert>
+                @enderror
                 <div class="flex items-center justify-between">
                     <div>
                         <h2 class="text-xl font-semibold">Rekomendasi Waktu dan Ruangan Kosong</h2>
@@ -217,7 +251,7 @@
                                         @foreach ($selectedLecturerIds as $lecturerId)
                                             <input type="hidden" name="lecturer_ids[]" value="{{ $lecturerId }}">
                                         @endforeach
-                                        <x-button type="submit" variant="soft" size="sm" class="min-h-11 w-full justify-center sm:min-h-0">Pilih Kuliah Online</x-button>
+                                        <x-button type="submit" variant="soft" size="sm" class="min-h-11 w-full justify-center sm:min-h-0" :disabled="$team === []">Pilih Kuliah Online</x-button>
                                     </form>
                                 </div>
                                 @foreach ($rec['rooms'] as $room)
@@ -256,7 +290,7 @@
                                             @foreach ($selectedLecturerIds as $lecturerId)
                                                 <input type="hidden" name="lecturer_ids[]" value="{{ $lecturerId }}">
                                             @endforeach
-                                            <x-button type="submit" size="sm" class="min-h-11 w-full justify-center sm:min-h-0">Pindahkan ke sini</x-button>
+                                            <x-button type="submit" size="sm" class="min-h-11 w-full justify-center sm:min-h-0" :disabled="$team === []">Pindahkan ke sini</x-button>
                                         </form>
                                     </div>
                                 @endforeach

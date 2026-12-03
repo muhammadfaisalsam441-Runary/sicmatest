@@ -6,7 +6,11 @@ export function sicmaToast(initialToast = null) {
         supportsPopover: false,
 
         init() {
+            window.__sicmaToastMounted = true;
             this.supportsPopover = typeof this.$el.showPopover === 'function';
+            if (!this.supportsPopover) {
+                this.applyFallbackStyles();
+            }
 
             if (initialToast && (initialToast.title || initialToast.message)) {
                 this.push(initialToast);
@@ -20,12 +24,34 @@ export function sicmaToast(initialToast = null) {
             this._onClear = (event) => {
                 this.clear(event?.detail?.scope ?? null);
             };
+            this._onOpenModal = () => {
+                this.$nextTick(() => this.showHost());
+            };
 
             window.addEventListener('sicma:toast', this._onToast);
             window.addEventListener('sicma:toast-clear', this._onClear);
+            window.addEventListener('open-modal', this._onOpenModal);
+
+            if (typeof MutationObserver === 'function' && document.body) {
+                this._dialogObserver = new MutationObserver((mutations) => {
+                    for (const mutation of mutations) {
+                        const target = mutation.target;
+                        if (target?.tagName === 'DIALOG' && target.hasAttribute('open')) {
+                            this.showHost();
+                            break;
+                        }
+                    }
+                });
+                this._dialogObserver.observe(document.body, {
+                    attributes: true,
+                    attributeFilter: ['open'],
+                    subtree: true,
+                });
+            }
         },
 
         destroy() {
+            window.__sicmaToastMounted = false;
             for (const item of this.items) {
                 if (item.timer) {
                     clearTimeout(item.timer);
@@ -37,6 +63,13 @@ export function sicmaToast(initialToast = null) {
             if (this._onClear) {
                 window.removeEventListener('sicma:toast-clear', this._onClear);
             }
+            if (this._onOpenModal) {
+                window.removeEventListener('open-modal', this._onOpenModal);
+            }
+            if (this._dialogObserver) {
+                this._dialogObserver.disconnect();
+                this._dialogObserver = null;
+            }
             this.hideHost();
         },
 
@@ -44,19 +77,27 @@ export function sicmaToast(initialToast = null) {
             return type === 'error' || type === 'danger';
         },
 
+        applyFallbackStyles() {
+            this.supportsPopover = false;
+            this.$el.removeAttribute('popover');
+            this.$el.style.position = 'fixed';
+            this.$el.style.zIndex = '9999';
+        },
+
         showHost() {
-            if (!this.supportsPopover || this.items.length === 0) return;
+            if (this.items.length === 0) return;
+            if (!this.supportsPopover) {
+                this.applyFallbackStyles();
+                return;
+            }
+            if (!this.$el.isConnected) return;
             try {
                 if (this.$el.matches?.(':popover-open')) {
-                    if (document.querySelector('dialog[open]')) {
-                        this.$el.hidePopover();
-                        this.$el.showPopover();
-                    }
-                    return;
+                    this.$el.hidePopover();
                 }
                 this.$el.showPopover();
             } catch {
-                // Abaikan jika browser menolak pembukaan popover saat transisi DOM.
+                this.applyFallbackStyles();
             }
         },
 
@@ -67,7 +108,7 @@ export function sicmaToast(initialToast = null) {
                     this.$el.hidePopover();
                 }
             } catch {
-                // Abaikan error saat elemen tidak lagi terpasang di DOM.
+                this.applyFallbackStyles();
             }
         },
 

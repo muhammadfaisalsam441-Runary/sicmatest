@@ -1855,6 +1855,94 @@ test('pengarsipan draf menolak versi resmi, periode tidak aktif, keti, dan tamu'
     expect($draft->fresh()->status)->toBe(ScheduleVersionStatus::Draft);
 });
 
+test('admin dapat melihat arsip draf di tab Arsip Draf serta memulihkan dan mengunduhnya', function () {
+    $draftService = app(ScheduleDraftService::class);
+    $v1 = $draftService->create($this->period, ScheduleSource::Manual);
+    $v2 = $draftService->create($this->period->fresh(), ScheduleSource::Generated);
+
+    $draftService->archiveDraft($v1);
+
+    // Tab default tetap rapi hanya menampilkan draf kerja + tab Arsip Draf 1.
+    $this->actingAs($this->admin)
+        ->get(route('admin.scheduler.create'))
+        ->assertOk()
+        ->assertSee('Draf v2 sedang dikerjakan')
+        ->assertSee('Arsip Draf 1')
+        ->assertDontSee('Draf v1');
+
+    // Tab Arsip Draf menampilkan draf arsip beserta tombol Pulihkan, Unduh, dan Lihat.
+    $this->get(route('admin.scheduler.create', ['tab' => 'arsip']))
+        ->assertOk()
+        ->assertSee('Draf v1')
+        ->assertSee('Diarsipkan')
+        ->assertSee('Pulihkan')
+        ->assertSee(route('admin.drafts.restore', $v1), false)
+        ->assertSee(route('admin.drafts.excel', [$v1, 'tinjau' => 'kelas']), false)
+        ->assertSee(route('admin.drafts.pdf', [$v1, 'tinjau' => 'kelas']), false)
+        ->assertSee(route('admin.drafts.show', $v1), false);
+
+    // Pulihkan saat masih ada draf aktif: status kembali Draft dan active_draft_version_id tetap v2.
+    $this->post(route('admin.drafts.restore', $v1))
+        ->assertRedirect(route('admin.scheduler.create'))
+        ->assertSessionHas('toast', fn (array $toast): bool => ($toast['type'] ?? null) === 'success'
+            && ($toast['title'] ?? null) === 'Draf v1 dipulihkan');
+
+    expect($v1->fresh()->status)->toBe(ScheduleVersionStatus::Draft)
+        ->and($this->period->fresh()->active_draft_version_id)->toBe($v2->id);
+
+    $restoreAudit = AuditLog::query()
+        ->where('action', 'schedule.draft_restored')
+        ->where('auditable_type', $v1->getMorphClass())
+        ->where('auditable_id', $v1->id)
+        ->sole();
+
+    expect($restoreAudit->before)->toBe(['status' => ScheduleVersionStatus::Archived->value])
+        ->and($restoreAudit->after)->toBe(['status' => ScheduleVersionStatus::Draft->value, 'version_no' => 1]);
+
+    // Arsipkan semua draf hingga active_draft_version_id null, lalu pulihkan v1: otomatis jadi draf aktif lagi.
+    $draftService->archiveDraft($v2->fresh());
+    $draftService->archiveDraft($v1->fresh());
+    expect($this->period->fresh()->active_draft_version_id)->toBeNull();
+
+    $this->post(route('admin.drafts.restore', $v1))
+        ->assertRedirect(route('admin.scheduler.create'));
+
+    expect($v1->fresh()->status)->toBe(ScheduleVersionStatus::Draft)
+        ->and($this->period->fresh()->active_draft_version_id)->toBe($v1->id);
+});
+
+test('pemulihan draf menolak versi non-arsip, periode tidak aktif, keti, dan tamu', function () {
+    $draft = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Draft, 'version_no' => 1]);
+    $official = ScheduleVersion::factory()->official()->for($this->period)->create(['version_no' => 2]);
+    $otherPeriod = Period::factory()->create(['is_active' => false, 'name' => 'Genap 2025/2026']);
+    $otherArchived = ScheduleVersion::factory()->for($otherPeriod)->create([
+        'status' => ScheduleVersionStatus::Archived,
+        'version_no' => 1,
+    ]);
+
+    $this->actingAs($this->admin)
+        ->postJson(route('admin.drafts.restore', $draft))
+        ->assertStatus(422)
+        ->assertJsonPath('code', 'VERSION_NOT_ARCHIVED');
+
+    $this->actingAs($this->admin)
+        ->postJson(route('admin.drafts.restore', $official))
+        ->assertStatus(422)
+        ->assertJsonPath('code', 'VERSION_NOT_ARCHIVED');
+
+    $this->actingAs($this->admin)
+        ->post(route('admin.drafts.restore', $otherArchived))
+        ->assertNotFound();
+
+    $this->actingAs(User::factory()->approvedKeti()->create())
+        ->post(route('admin.drafts.restore', $otherArchived))
+        ->assertForbidden();
+
+    auth()->logout();
+    $this->post(route('admin.drafts.restore', $otherArchived))
+        ->assertRedirect(route('login'));
+});
+
 test('admin dapat memperbarui dan menghapus label draf dengan validasi panjang serta otorisasi periode dan status', function () {
     $draft = ScheduleVersion::factory()->for($this->period)->create([
         'status' => ScheduleVersionStatus::Draft,

@@ -39,7 +39,11 @@
 @endphp
 
 @section('content')
-    <div class="flex flex-col gap-4 sm:gap-6" x-data="{ loading: false, filtersOpen: false }">
+    <div class="flex flex-col gap-4 sm:gap-6"
+         x-data="{ loading: false, filtersOpen: @js($errors->any()) }"
+         x-on:sicma:form-error.window="loading = false"
+         x-on:sicma:form-complete.window="loading = false"
+         x-on:sicma:navigated.document="loading = false">
         <x-page-header title="Cari Ruangan" subtitle="Temukan ruangan kosong yang sesuai untuk kelasmu." />
 
         {{-- Satu bilah pencarian: ringkas di mobile dengan panel filter lipat, lengkap sejajar di desktop. --}}
@@ -56,10 +60,14 @@
                         <span class="relative">
                             <i data-lucide="search" aria-hidden="true" class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted"></i>
                             <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Nama ruangan atau gedung"
+                                   maxlength="60"
                                    aria-label="Nama ruangan atau gedung"
                                    autocorrect="off" autocapitalize="none" spellcheck="false"
                                    class="min-h-11 w-full rounded-control border border-muted/60 py-2.5 pr-3 pl-10 text-base focus:border-primary focus:ring-2 focus:ring-primary/15 focus:outline-none sm:text-sm">
                         </span>
+                        @error('q')
+                            <span class="text-xs font-medium text-danger">{{ $message }}</span>
+                        @enderror
                     </label>
                     <button type="button"
                             x-on:click="filtersOpen = ! filtersOpen"

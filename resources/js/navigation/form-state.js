@@ -80,6 +80,12 @@ export function notifyToast(detail, win = typeof window !== 'undefined' ? window
         return false;
     }
     win.dispatchEvent(new CustomEvent('sicma:toast', { detail }));
+    if (typeof win.__sicmaToastMounted === 'boolean') {
+        return win.__sicmaToastMounted;
+    }
+    if (typeof window !== 'undefined' && win === window) {
+        return false;
+    }
     return true;
 }
 

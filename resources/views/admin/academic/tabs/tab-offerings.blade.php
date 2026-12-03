@@ -106,6 +106,7 @@
                     }
                 }"
                 :data-editing="(deleteModalOpen || batchDeleteModalOpen || selectedIds.length > 0) ? 'true' : null"
+                @sicma:navigated.document="if (! $event.detail?.failed) { deleteModalOpen = false; batchDeleteModalOpen = false }"
                 @keydown.escape.window="deleteModalOpen = false; batchDeleteModalOpen = false"
                 x-init="
                     $watch('search', () => updateVisibleCount());
@@ -117,6 +118,10 @@
                     $watch('filterClass', () => updateVisibleCount());
                 "
                 class="flex flex-col gap-4 admin-page-stack">
+
+                    @if ($errors->any() && old('form') !== 'offering-new')
+                        <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+                    @endif
 
                     {{-- Toolbar Filter & Pencarian Cepat --}}
                     <x-card padding="p-4" class="admin-table-card flex flex-col gap-3 shadow-xs">

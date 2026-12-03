@@ -7,7 +7,10 @@ use App\Support\HomeRoute;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\PostTooLargeException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -43,6 +46,16 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        $exceptions->render(function (PostTooLargeException $exception, Request $request): JsonResponse|Response {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Ukuran berkas atau data yang dikirim terlalu besar. Perkecil berkas lalu coba lagi.',
+                ], 413);
+            }
+
+            return response()->view('errors.413', [], 413);
+        });
 
         $exceptions->render(function (DomainException $exception, Request $request) {
             if ($request->expectsJson()) {

@@ -16,9 +16,20 @@
 
         <form method="POST" action="{{ route('admin.teaching.batch') }}" class="mt-4 flex flex-col gap-4">
             @csrf
+            <input type="hidden" name="form" value="batch_assign">
             <template x-for="id in selectedIds" :key="id">
                 <input type="hidden" name="offering_ids[]" :value="id">
             </template>
+
+            @if ($errors->any() && old('form') !== 'quick_assign')
+                <x-alert variant="danger" title="Penugasan massal belum dapat disimpan">
+                    <ul class="list-disc space-y-0.5 pl-4 text-xs">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                </x-alert>
+            @endif
 
             <div class="rounded-lg border border-primary/20 bg-primary-soft/40 p-3 text-xs text-ink">
                 Dosen dan peran yang dipilih di bawah ini akan diterapkan serentak ke <strong x-text="selectedIds.length"></strong> kelas penawaran yang sedang dicentang.

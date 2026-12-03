@@ -5,6 +5,7 @@
 --}}
 @php($initial ??= null)
 <div x-data="bookingModal(@js(['purpose' => $bookingDefaultPurpose, 'key' => $idempotencyKey ?? null, 'initial' => $initial]))"
+     data-validation-errors="{{ $errors->any() ? 'true' : 'false' }}"
      x-on:open-booking.window="show($event.detail)"
      x-on:open-modal.window="if ($event.detail === 'pesan-ruang' && room) { open = true; }">
     <dialog x-ref="bookingDialog"
@@ -25,7 +26,7 @@
                 </button>
             </div>
 
-            <form method="POST" action="{{ route('keti.reservations.store') }}" class="flex flex-col gap-4" x-on:submit="submitting = true" x-on:sicma:form-error.window="submitting = false" x-on:sicma:form-complete.window="submitting = false">
+            <form method="POST" action="{{ route('keti.reservations.store') }}" class="flex flex-col gap-4" x-on:submit="onSubmit()" x-on:sicma:form-error.window="submitting = false" x-on:sicma:form-complete.window="submitting = false">
                 @csrf
                 @if ($errors->any())
                     <x-alert variant="danger">{{ $errors->first() }}</x-alert>

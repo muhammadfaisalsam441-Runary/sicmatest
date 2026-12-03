@@ -30,7 +30,11 @@ class EnsureKetiApproved
                 ], Response::HTTP_FORBIDDEN);
             }
 
-            return redirect()->route('keti.application');
+            return redirect()->route('keti.application')->with('toast', [
+                'type' => 'warning',
+                'title' => 'Akses dibatasi',
+                'message' => 'Akun Keti belum disetujui atau belum terhubung ke kelas aktif.',
+            ]);
         }
 
         return $next($request);

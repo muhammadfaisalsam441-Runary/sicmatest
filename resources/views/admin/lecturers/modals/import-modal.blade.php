@@ -18,7 +18,7 @@
         <form method="POST" action="{{ route('admin.lecturers.import') }}" enctype="multipart/form-data" class="mt-4 flex flex-col gap-4">
             @csrf
             <input type="hidden" name="form" value="import">
-            @if ($errors->any() && $oldForm === 'import')
+            @if ($errors->has('file') || ($errors->any() && ($oldForm ?? old('form')) === 'import'))
                 <x-alert variant="danger">{{ $errors->first() }}</x-alert>
             @endif
             <p class="text-xs text-muted">
@@ -26,8 +26,8 @@
             </p>
             <div>
                 <label for="lecturer-import-file" class="mb-1 block text-xs font-medium text-muted">Pilih Berkas Excel / CSV</label>
-                <input id="lecturer-import-file" type="file" name="file" accept=".xlsx,.xls,.csv" required class="w-full text-sm">
-                @if ($oldForm === 'import') @error('file') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
+                <input id="lecturer-import-file" type="file" name="file" accept=".xlsx,.xls,.csv,.txt" required class="w-full text-sm">
+                @error('file') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror
             </div>
 
             <div class="mt-2 flex items-center justify-end gap-2 border-t border-border pt-4">

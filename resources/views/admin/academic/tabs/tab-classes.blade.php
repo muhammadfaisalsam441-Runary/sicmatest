@@ -1,7 +1,30 @@
             <div class="flex flex-col gap-4 admin-page-stack"
                  x-data="classManager(@js($classesPayload ?? []))"
+                 x-init="
+                     @if ($errors->any())
+                         @if (old('form') === 'bulk_classes')
+                             editMode = true;
+                         @elseif (old('form') === 'batch_classes' && in_array(old('action'), ['set_student_count', 'set_cohort_year', 'set_study_program'], true))
+                             selectedIds = @js(array_map('intval', (array) old('class_ids', [])));
+                             batchAction = @js((string) old('action'));
+                             batchLabel = @js(match (old('action')) {
+                                 'set_student_count' => 'Atur Jumlah Mahasiswa',
+                                 'set_cohort_year' => 'Set Tahun Angkatan',
+                                 'set_study_program' => 'Set Program Studi',
+                                 default => '',
+                             });
+                             batchValue = @js((string) old(match (old('action')) {
+                                 'set_student_count' => 'student_count',
+                                 'set_cohort_year' => 'cohort_year',
+                                 'set_study_program' => 'study_program',
+                                 default => 'student_count',
+                             }, ''));
+                             batchModalOpen = true;
+                         @endif
+                     @endif
+                 "
                  :data-editing="(editMode || batchModalOpen || selectedIds.length > 0) ? 'true' : null"
-                 @sicma:navigated.document="batchModalOpen = false">
+                 @sicma:navigated.document="if (! $event.detail?.failed) { batchModalOpen = false; editMode = false }">
                 <div
                     class="flex flex-col gap-4"
                     x-data="{
@@ -15,9 +38,10 @@
                             this.deleteClassModalOpen = true;
                         },
                     }"
+                    @sicma:navigated.document="if (! $event.detail?.failed) { deleteClassModalOpen = false; archiveConfirmModalOpen = false }"
                     @keydown.escape.window="batchModalOpen = false; deleteClassModalOpen = false; archiveConfirmModalOpen = false"
                 >
-                @if ($errors->any() && ! in_array(old('form'), ['class-new', 'class-edit'], true))
+                @if ($errors->any() && ! in_array(old('form'), ['class-new', 'class-edit', 'graduate-cohort', 'generate-cohort', 'delete_class'], true) && ! (old('form') === 'batch_classes' && in_array(old('action'), ['set_student_count', 'set_cohort_year', 'set_study_program'], true)))
                     <x-alert variant="danger">{{ $errors->first() }}</x-alert>
                 @endif
 

@@ -6,6 +6,7 @@ use App\Models\Scheduling\OptimizationJob;
 use App\Services\Scheduling\SchedulerService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -29,11 +30,32 @@ class RunScheduleOptimization implements ShouldQueue
 
     public function handle(SchedulerService $scheduler): void
     {
-        $scheduler->runNow($this->optimizationJob->fresh());
+        $job = $this->optimizationJob->fresh();
+        if (! $job) {
+            return;
+        }
+
+        $scheduler->runNow($job);
     }
 
     public function failed(?Throwable $exception): void
     {
-        app(SchedulerService::class)->fail($this->optimizationJob, 'Proses antrean generator PHP gagal atau melewati batas waktu. Periksa log queue lalu coba lagi.');
+        $job = $this->optimizationJob->fresh();
+        if (! $job) {
+            return;
+        }
+
+        $detail = '';
+        if ($exception !== null) {
+            $cleaned = preg_replace('/\s+/', ' ', trim($exception->getMessage()));
+            if (is_string($cleaned) && $cleaned !== '') {
+                $detail = ' Detail: '.Str::limit($cleaned, 160);
+            }
+        }
+
+        app(SchedulerService::class)->fail(
+            $job,
+            'Proses antrean generator PHP gagal atau melewati batas waktu. Periksa log queue lalu coba lagi.'.$detail,
+        );
     }
 }

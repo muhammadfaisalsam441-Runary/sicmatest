@@ -85,6 +85,7 @@ Route::get('/draf/{version}', [DraftController::class, 'show'])->name('drafts.sh
 Route::post('/draf/{version}/gunakan', [DraftController::class, 'activate'])->name('drafts.activate');
 Route::patch('/draf/{version}/label', [DraftController::class, 'updateLabel'])->name('drafts.label');
 Route::post('/draf/{version}/arsipkan', [DraftController::class, 'archive'])->name('drafts.archive');
+Route::post('/draf/{version}/pulihkan', [DraftController::class, 'restore'])->name('drafts.restore');
 Route::get('/draf/{version}/unduh/excel', [DraftController::class, 'excel'])->name('drafts.excel');
 Route::get('/draf/{version}/unduh/pdf', [DraftController::class, 'pdf'])->name('drafts.pdf');
 Route::put('/draf/{version}/sesi/{session}', [DraftController::class, 'updateSession'])->scopeBindings()->name('drafts.sessions.update');

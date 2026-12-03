@@ -7,6 +7,9 @@
         @csrf
         @method('PUT')
         <x-auth-heading title="Ubah email pendaftaran" subtitle="Kode verifikasi baru akan dikirim ke email yang kamu masukkan." />
+        @if (session('error'))
+            <x-alert variant="danger">{{ session('error') }}</x-alert>
+        @endif
         <x-info-box title="Email saat ini"><p class="break-words">{{ $email }}</p></x-info-box>
         <x-field label="Email baru" name="email">
             <x-input name="email" type="email" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" autofocus required />

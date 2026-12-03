@@ -12,9 +12,13 @@
             Apakah Anda yakin ingin menghapus penawaran <strong class="text-ink" x-text="offeringToDelete.name"></strong>?
             Pembagian SKS dosen pada penawaran ini juga akan ikut dihapus.
         </p>
+        @if ($errors->any() && old('form') === 'offering-delete')
+            <x-alert variant="danger" class="mt-3">{{ $errors->first() }}</x-alert>
+        @endif
         <form method="POST" :action="offeringToDelete.deleteUrl" class="mt-5 flex flex-wrap justify-end gap-2">
             @csrf
             @method('DELETE')
+            <input type="hidden" name="form" value="offering-delete">
             <x-button variant="secondary" type="button" @click="deleteModalOpen = false">Batal</x-button>
             <x-button variant="danger" type="submit" icon="trash-2">Hapus Penawaran</x-button>
         </form>
@@ -37,8 +41,12 @@
         <div class="mt-4 rounded-lg border border-danger/20 bg-danger-soft/40 p-3 text-xs text-ink">
             Seluruh <strong x-text="selectedIds.length"></strong> penawaran yang sedang dicentang akan dihapus beserta pembagian SKS dosennya. Penawaran yang telah memiliki sesi jadwal di draf otomatis dilindungi dan tidak akan dihapus.
         </div>
+        @if ($errors->any() && (old('form') === 'offering-batch-delete' || $errors->hasAny(['offering_ids', 'offering_ids.*'])))
+            <x-alert variant="danger" class="mt-3">{{ $errors->first() }}</x-alert>
+        @endif
         <form method="POST" action="{{ route('admin.academic.offerings.batch-delete') }}" class="mt-5">
             @csrf
+            <input type="hidden" name="form" value="offering-batch-delete">
             <template x-for="id in selectedIds" :key="id">
                 <input type="hidden" name="offering_ids[]" :value="id">
             </template>

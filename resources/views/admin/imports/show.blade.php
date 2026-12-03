@@ -10,7 +10,12 @@
 @endsection
 
 @section('content')
-    @php($summary = $import->summary ?? [])
+    @php
+        $summary = $import->summary ?? [];
+        $totalRows = (int) ($summary['rows'] ?? 0);
+        $validRows = (int) (($summary['offline'] ?? 0) + ($summary['online'] ?? 0) + ($summary['unscheduled'] ?? 0));
+        $canCommit = $import->status === ImportStatus::Checked && $totalRows > 0 && $validRows > 0;
+    @endphp
 
     <div class="flex flex-col gap-4 admin-page-stack">
         <x-page-header title="Periksa hasil impor" :subtitle="$import->original_name.' • '.$import->period->name">
@@ -18,10 +23,14 @@
                 @if ($import->status === ImportStatus::Committed && $import->scheduleVersion)
                     <x-button size="sm" :href="route('admin.drafts.show', $import->scheduleVersion)">Buka draf v{{ $import->scheduleVersion->version_no }}</x-button>
                 @elseif ($import->status === ImportStatus::Checked)
-                    <form method="POST" action="{{ route('admin.imports.commit', $import) }}">
-                        @csrf
-                        <x-button type="submit" size="sm">Simpan ke draf</x-button>
-                    </form>
+                    @if ($canCommit)
+                        <form method="POST" action="{{ route('admin.imports.commit', $import) }}">
+                            @csrf
+                            <x-button type="submit" size="sm">Simpan ke draf</x-button>
+                        </form>
+                    @else
+                        <x-button type="button" size="sm" disabled title="Tidak ada baris valid untuk disimpan ke draf">Simpan ke draf</x-button>
+                    @endif
                 @endif
             </x-slot:actions>
         </x-page-header>
@@ -39,10 +48,21 @@
             <x-stat-card :compact="true" label="Belum ada waktu" :value="$summary['unscheduled'] ?? 0" tone="danger" hint="Disimpan sebagai belum terjadwal" />
         </div>
 
-        <x-alert :variant="($summary['errors'] ?? 0) > 0 ? 'danger' : 'info'"
-                 :title="($summary['errors'] ?? 0) > 0 ? ($summary['errors'].' baris bermasalah tidak ikut disimpan') : 'Hasil baca belum otomatis siap ditetapkan'">
-            Perbedaan ditampilkan sebagai temuan pemeriksaan; tim pengajar, acuan waktu, dan kapasitas tetap ditinjau di draf.
-        </x-alert>
+        @if ($import->status === ImportStatus::Checked && ($totalRows === 0 || $validRows === 0))
+            <x-alert variant="warning"
+                     :title="$totalRows === 0 ? 'Tidak ada baris jadwal di dalam file' : 'Tidak ada baris valid yang bisa disimpan ke draf'">
+                @if ($totalRows === 0)
+                    File tidak memuat baris data jadwal setelah header. Lengkapi isi file lalu unggah ulang.
+                @else
+                    Seluruh {{ $totalRows }} baris pada file bermasalah atau dilewati. Perbaiki file atau data master terlebih dahulu.
+                @endif
+            </x-alert>
+        @else
+            <x-alert :variant="($summary['errors'] ?? 0) > 0 ? 'danger' : 'info'"
+                     :title="($summary['errors'] ?? 0) > 0 ? ($summary['errors'].' baris bermasalah tidak ikut disimpan') : 'Hasil baca belum otomatis siap ditetapkan'">
+                Perbedaan ditampilkan sebagai temuan pemeriksaan; tim pengajar, acuan waktu, dan kapasitas tetap ditinjau di draf.
+            </x-alert>
+        @endif
 
         <x-card padding="p-4" class="admin-table-card flex flex-col gap-3">
             <nav aria-label="Filter baris impor" class="flex flex-wrap items-center gap-1.5">

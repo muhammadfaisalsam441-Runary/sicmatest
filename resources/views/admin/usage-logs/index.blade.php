@@ -16,7 +16,7 @@
     <div class="flex flex-col gap-4 admin-page-stack">
         <x-page-header title="Log pemakaian">
             <x-slot:actions>
-                <x-button size="sm" variant="secondary" icon="download" :href="route('admin.usage-logs.export', request()->query())">Unduh log</x-button>
+                <x-button size="sm" variant="secondary" icon="download" :href="route('admin.usage-logs.export', request()->query())" download data-native>Unduh log</x-button>
             </x-slot:actions>
         </x-page-header>
 

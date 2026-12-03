@@ -6,6 +6,7 @@ use App\Enums\ImportStatus;
 use App\Enums\LecturerHomebase;
 use App\Enums\LecturerProfileStatus;
 use App\Exceptions\DomainException;
+use App\Models\Academic\Course;
 use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
 use App\Models\Lecturer\Lecturer;
@@ -99,17 +100,61 @@ class LecturerService
             }
 
             if ($syncCourses) {
-                $courseIds = array_map('intval', $data['course_ids'] ?? []);
-                $manual = $lecturer->expertises()->where('field', LecturerExpertise::ADMIN_TEACHING);
-                $previousIds = (clone $manual)->whereNotNull('course_id')->pluck('course_id')->all();
-                $manual->whereNotIn('course_id', $courseIds)->delete();
+                $selectedIds = array_values(array_unique(array_map('intval', $data['course_ids'] ?? [])));
+                $sourceIds = $period !== null
+                    ? ($this->sourceCourseIdsByLecturer(collect([$lecturer]), $period, Course::query()->get(['id', 'name']))[$lecturer->id] ?? [])
+                    : [];
 
-                foreach (array_diff($courseIds, $previousIds) as $courseId) {
+                $previousManual = $lecturer->expertises()
+                    ->where('field', LecturerExpertise::ADMIN_TEACHING)
+                    ->whereNotNull('course_id')
+                    ->pluck('course_id')
+                    ->map(static fn (mixed $id): int => (int) $id)
+                    ->values()
+                    ->all();
+                $previousExcluded = $lecturer->expertises()
+                    ->where('field', LecturerExpertise::ADMIN_EXCLUDED)
+                    ->whereNotNull('course_id')
+                    ->pluck('course_id')
+                    ->map(static fn (mixed $id): int => (int) $id)
+                    ->values()
+                    ->all();
+
+                $toRemoveManual = array_values(array_diff($previousManual, $selectedIds));
+                $toAddManual = array_values(array_diff($selectedIds, $previousManual, $sourceIds));
+                $desiredExcluded = array_values(array_diff($sourceIds, $selectedIds));
+                $toRemoveExcluded = array_values(array_diff($previousExcluded, $desiredExcluded));
+                $toAddExcluded = array_values(array_diff($desiredExcluded, $previousExcluded));
+
+                if ($toRemoveManual !== []) {
+                    $lecturer->expertises()
+                        ->where('field', LecturerExpertise::ADMIN_TEACHING)
+                        ->whereIn('course_id', $toRemoveManual)
+                        ->delete();
+                }
+
+                foreach ($toAddManual as $courseId) {
                     $lecturer->expertises()->create(['course_id' => $courseId, 'field' => LecturerExpertise::ADMIN_TEACHING]);
                 }
 
-                if (array_diff($courseIds, $previousIds) || array_diff($previousIds, $courseIds)) {
-                    $this->audit->log('lecturer.teaching_courses_updated', $lecturer, ['course_ids' => $previousIds], ['course_ids' => $courseIds]);
+                if ($toRemoveExcluded !== []) {
+                    $lecturer->expertises()
+                        ->where('field', LecturerExpertise::ADMIN_EXCLUDED)
+                        ->whereIn('course_id', $toRemoveExcluded)
+                        ->delete();
+                }
+
+                foreach ($toAddExcluded as $courseId) {
+                    $lecturer->expertises()->create(['course_id' => $courseId, 'field' => LecturerExpertise::ADMIN_EXCLUDED]);
+                }
+
+                if ($toRemoveManual !== [] || $toAddManual !== [] || $toRemoveExcluded !== [] || $toAddExcluded !== []) {
+                    $this->audit->log(
+                        'lecturer.teaching_courses_updated',
+                        $lecturer,
+                        ['course_ids' => $previousManual, 'excluded_course_ids' => $previousExcluded],
+                        ['course_ids' => array_values(array_diff(array_unique([...$previousManual, ...$toAddManual]), $toRemoveManual)), 'excluded_course_ids' => $desiredExcluded],
+                    );
                 }
             }
 
@@ -264,6 +309,50 @@ class LecturerService
     }
 
     /**
+     * Mata kuliah yang tercatat otomatis pada periode aktif (penugasan mengajar & roster jadwal).
+     *
+     * @param  Collection<int, Lecturer>  $lecturers
+     * @param  Collection<int, Course>  $courses
+     * @return array<int, list<int>>
+     */
+    public function sourceCourseIdsByLecturer(Collection $lecturers, ?Period $period, Collection $courses): array
+    {
+        if ($period === null || $lecturers->isEmpty() || $courses->isEmpty()) {
+            return [];
+        }
+
+        $courseIds = $courses->pluck('id')->all();
+        $sourceCourses = [];
+
+        $scheduled = TeachingAssignment::query()
+            ->join('course_offerings', 'course_offerings.id', '=', 'teaching_assignments.course_offering_id')
+            ->where('course_offerings.period_id', $period->id)
+            ->whereIn('teaching_assignments.lecturer_id', $lecturers->pluck('id'))
+            ->distinct()
+            ->get(['teaching_assignments.lecturer_id', 'course_offerings.course_id']);
+        foreach ($scheduled as $assignment) {
+            $sourceCourses[(int) $assignment->lecturer_id][] = (int) $assignment->course_id;
+        }
+
+        $offeredIds = CourseOffering::query()->whereBelongsTo($period)->distinct()->pluck('course_id')->flip();
+        $roster = $this->rosterInstructorIds($lecturers, [$period->id]);
+        foreach ($courses as $course) {
+            if (! $offeredIds->has($course->id)) {
+                continue;
+            }
+
+            $name = Str::lower(Str::squish($course->name));
+            foreach ($roster[$period->id][$name] ?? [] as $lecturerId) {
+                $sourceCourses[(int) $lecturerId][] = (int) $course->id;
+            }
+        }
+
+        return collect($sourceCourses)->map(
+            static fn (array $ids): array => array_values(array_unique(array_intersect($ids, $courseIds)))
+        )->all();
+    }
+
+    /**
      * @param  Collection<int, CourseOffering>  $offerings
      * @param  Collection<int, Lecturer>  $lecturers
      * @return array<int, list<int>>
@@ -272,6 +361,10 @@ class LecturerService
     {
         $courseIds = $offerings->pluck('course_id')->unique();
         $manual = LecturerExpertise::query()->where('field', LecturerExpertise::ADMIN_TEACHING)
+            ->whereIn('course_id', $courseIds)->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get(['course_id', 'lecturer_id'])->groupBy('course_id');
+        $excluded = LecturerExpertise::query()->where('field', LecturerExpertise::ADMIN_EXCLUDED)
             ->whereIn('course_id', $courseIds)->orderBy('id')
             ->when($lock, fn ($query) => $query->lockForUpdate())
             ->get(['course_id', 'lecturer_id'])->groupBy('course_id');
@@ -284,11 +377,13 @@ class LecturerService
             ->distinct()->get()
             ->groupBy(fn (TeachingAssignment $assignment): string => $assignment->period_id.':'.$assignment->course_id);
 
-        return $offerings->mapWithKeys(function (CourseOffering $offering) use ($current, $manual, $rosters): array {
+        return $offerings->mapWithKeys(function (CourseOffering $offering) use ($current, $excluded, $manual, $rosters): array {
             $name = Str::lower(Str::squish($offering->course?->name ?? ''));
+            $excludedIds = $excluded->get($offering->course_id, collect())->pluck('lecturer_id');
             $ids = $current->get($offering->period_id.':'.$offering->course_id, collect())->pluck('lecturer_id')
                 ->merge($manual->get($offering->course_id, collect())->pluck('lecturer_id'))
-                ->merge($rosters[$offering->period_id][$name] ?? []);
+                ->merge($rosters[$offering->period_id][$name] ?? [])
+                ->diff($excludedIds);
 
             return [$offering->id => $ids->unique()->sort()->values()->all()];
         })->all();

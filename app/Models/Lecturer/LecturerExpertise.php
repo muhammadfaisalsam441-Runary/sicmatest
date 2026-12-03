@@ -15,6 +15,8 @@ class LecturerExpertise extends Model
 {
     public const ADMIN_TEACHING = 'penugasan_admin';
 
+    public const ADMIN_EXCLUDED = 'pengecualian_admin';
+
     /**
      * Get the attributes that should be cast.
      *

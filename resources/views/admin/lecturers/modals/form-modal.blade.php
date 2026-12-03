@@ -117,6 +117,7 @@
 
             <fieldset x-show="formLecturer.id" :disabled="!formLecturer.id" class="rounded-control border border-border p-3">
                 <legend class="px-1 text-sm font-semibold text-ink">Mata kuliah yang bisa diampu</legend>
+                <p class="mb-1.5 text-xs text-muted">Menghapus centang pada MK berlabel <span class="font-medium text-ink">Sudah tercatat</span> akan mengecualikannya dari pilihan &amp; bagi beban otomatis tanpa menghapus penugasan kelas yang sudah ada.</p>
                 <input type="hidden" name="course_selection_present" value="1">
                 <p class="mb-2 text-sm font-medium text-ink"><span x-text="selectedCourseIds.length"></span> MK dipilih</p>
                 <template x-for="id in formLecturer.course_ids" :key="id">
@@ -131,7 +132,6 @@
                     @forelse ($courses as $course)
                         <label x-show="@js(mb_strtolower($course->code.' '.$course->name)).includes(courseQuery.trim().toLowerCase())" class="flex items-start gap-2 border-b border-border px-3 py-2 text-sm last:border-b-0">
                             <input type="checkbox" value="{{ $course->id }}" :checked="selectedCourseIds.includes($el.value)"
-                                   :disabled="formLecturer.source_course_ids?.includes($el.value)"
                                    @change="toggleCourse($el.value, $event.target.checked)" class="mt-0.5">
                             <span>{{ $course->name }} <span class="text-xs text-muted">{{ $course->code }}</span>
                                 <span x-show="formLecturer.source_course_ids?.includes('{{ $course->id }}')" class="text-xs text-muted">· Sudah tercatat</span>
@@ -141,7 +141,7 @@
                         <p class="p-3 text-sm text-muted">Belum ada mata kuliah di katalog.</p>
                     @endforelse
                     @if ($courses->isNotEmpty())
-                        @php($courseSearchStrings = $courses->map(fn ($c) => mb_strtolower($c->code.' '.$c->name))->values()->all())
+                        @php $courseSearchStrings = $courses->map(fn ($c) => mb_strtolower($c->code.' '.$c->name))->values()->all(); @endphp
                         <p x-show="courseQuery.trim() !== '' && !@js($courseSearchStrings).some(s => s.includes(courseQuery.trim().toLowerCase()))"
                            x-cloak class="p-3 text-center text-xs text-muted">
                             Tidak ada mata kuliah yang cocok dengan pencarian.

@@ -9,19 +9,16 @@ use App\Http\Requests\Admin\BatchLecturerRequest;
 use App\Http\Requests\Admin\ImportLecturersRequest;
 use App\Http\Requests\Admin\LecturerRequest;
 use App\Models\Academic\Course;
-use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
 use App\Models\Lecturer\Lecturer;
 use App\Models\Lecturer\LecturerExpertise;
 use App\Models\Lecturer\LecturerLoadTarget;
-use App\Models\Lecturer\TeachingAssignment;
 use App\Services\Academic\LecturerService;
 use App\Support\CsvStream;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -55,38 +52,33 @@ class LecturerController extends Controller
             ->withQueryString();
         $courses = Course::query()->orderBy('name')->orderBy('code')->get(['id', 'code', 'name']);
         $courseIds = $courses->pluck('id')->all();
-        $sourceCourses = [];
-
-        if ($period !== null && $lecturers->isNotEmpty()) {
-            $scheduled = TeachingAssignment::query()
-                ->join('course_offerings', 'course_offerings.id', '=', 'teaching_assignments.course_offering_id')
-                ->where('course_offerings.period_id', $period->id)
-                ->whereIn('teaching_assignments.lecturer_id', $lecturers->pluck('id'))
-                ->distinct()
-                ->get(['teaching_assignments.lecturer_id', 'course_offerings.course_id']);
-            foreach ($scheduled as $assignment) {
-                $sourceCourses[$assignment->lecturer_id][] = $assignment->course_id;
-            }
-
-            $offeredIds = CourseOffering::query()->whereBelongsTo($period)->distinct()->pluck('course_id')->flip();
-            $roster = $lecturerService->rosterInstructorIds($lecturers->getCollection(), [$period->id]);
-            foreach ($courses as $course) {
-                if (! $offeredIds->has($course->id)) {
-                    continue;
-                }
-
-                $name = Str::lower(Str::squish($course->name));
-                foreach ($roster[$period->id][$name] ?? [] as $lecturerId) {
-                    $sourceCourses[$lecturerId][] = $course->id;
-                }
-            }
-        }
+        $sourceCourses = $lecturerService->sourceCourseIdsByLecturer($lecturers->getCollection(), $period, $courses);
 
         $courseSelections = $lecturers->getCollection()->mapWithKeys(function (Lecturer $lecturer) use ($sourceCourses, $courseIds): array {
             $source = array_values(array_unique(array_intersect($sourceCourses[$lecturer->id] ?? [], $courseIds)));
-            $manual = $lecturer->expertises->pluck('course_id')->intersect($courseIds)->unique()->values()->all();
+            $manual = $lecturer->expertises
+                ->where('field', LecturerExpertise::ADMIN_TEACHING)
+                ->pluck('course_id')
+                ->intersect($courseIds)
+                ->unique()
+                ->values()
+                ->all();
+            $excluded = $lecturer->expertises
+                ->where('field', LecturerExpertise::ADMIN_EXCLUDED)
+                ->pluck('course_id')
+                ->intersect($courseIds)
+                ->unique()
+                ->values()
+                ->all();
+            $selected = array_values(array_diff(array_unique([...$source, ...$manual]), $excluded));
 
-            return [$lecturer->id => ['source' => $source, 'manual' => $manual, 'count' => count(array_unique([...$source, ...$manual]))]];
+            return [$lecturer->id => [
+                'source' => $source,
+                'manual' => $manual,
+                'excluded' => $excluded,
+                'selected' => $selected,
+                'count' => count($selected),
+            ]];
         });
 
         $lecturersPayload = $lecturers->getCollection()->mapWithKeys(function (Lecturer $lecturer): array {
@@ -245,7 +237,7 @@ class LecturerController extends Controller
             ->with([
                 'leadershipTerms',
                 'loadTargets' => fn ($query) => $query->where('period_id', $period?->id),
-                'expertises' => fn ($query) => $query->where('field', LecturerExpertise::ADMIN_TEACHING)->whereNotNull('course_id'),
+                'expertises' => fn ($query) => $query->whereIn('field', [LecturerExpertise::ADMIN_TEACHING, LecturerExpertise::ADMIN_EXCLUDED])->whereNotNull('course_id'),
             ])
             ->when($keyword !== '', fn (Builder $query) => $query->where(fn (Builder $query) => $query->where('name', 'like', "%{$keyword}%")
                 ->orWhere('source_name', 'like', "%{$keyword}%")

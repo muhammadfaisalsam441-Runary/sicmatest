@@ -30,7 +30,7 @@
             'target_sks' => old('target_sks', ''),
             'max_sks' => old('max_sks', ''),
             'course_ids' => array_map('strval', (array) old('course_ids', [])),
-            'source_course_ids' => [],
+            'source_course_ids' => array_map('strval', $courseSelections->get((int) old('lecturer_id'))['source'] ?? []),
         ] : null;
     @endphp
 
@@ -226,7 +226,7 @@
                                     'leadership_to' => $term?->valid_to?->toDateString(),
                                     'target_sks' => $target?->target_sks !== null ? (int) $target->target_sks : null,
                                     'max_sks' => $target?->max_sks !== null ? (int) $target->max_sks : null,
-                                    'course_ids' => array_map('strval', $selection['manual']),
+                                    'course_ids' => array_map('strval', $selection['selected']),
                                     'source_course_ids' => array_map('strval', $selection['source']),
                                 ];
                             @endphp

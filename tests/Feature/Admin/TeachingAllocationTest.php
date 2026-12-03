@@ -165,6 +165,24 @@ class TeachingAllocationTest extends TestCase
         $this->assertSame($receiver->id, $otherPhase->fresh()->lecturer_id);
     }
 
+    public function test_excluded_source_course_prevents_lecturer_from_receiving_load(): void
+    {
+        $course = Course::factory()->create(['sks' => 3]);
+        $donor = $this->lecturer('Donor Overload', 3, 3);
+        $receiver = $this->lecturer('Calon Penerima Dikecualikan', 6, 9);
+        $this->assignment($course, $donor);
+        $this->assignment($course, $donor);
+        // Calon penerima punya penugasan tercatat pada MK ini, namun dikecualikan admin.
+        $this->assignment($course, $receiver);
+        $receiver->expertises()->create(['course_id' => $course->id, 'field' => LecturerExpertise::ADMIN_EXCLUDED]);
+
+        $plan = $this->actingAs($this->admin)->get(route('admin.teaching.allocation.preview'))
+            ->assertOk()
+            ->viewData('plan');
+
+        $this->assertSame([], $plan['moves']);
+    }
+
     public function test_keti_cannot_preview_or_apply_allocation(): void
     {
         $this->actingAs(User::factory()->approvedKeti()->create())

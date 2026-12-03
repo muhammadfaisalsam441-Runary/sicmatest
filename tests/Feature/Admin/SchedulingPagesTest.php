@@ -629,7 +629,7 @@ test('admin dapat melakukan aksi massal verifikasi, set homebase, dan target sks
         ->and((float) $dosen2->loadTargets()->where('period_id', $this->period->id)->value('max_sks'))->toBe(16.0);
 });
 
-test('admin dapat mengedit beberapa pilihan mata kuliah dosen tanpa mengubah penugasan kelas', function () {
+test('admin dapat mengedit dan mengecualikan pilihan mata kuliah dosen tanpa mengubah penugasan kelas', function () {
     $lecturer = Lecturer::factory()->create();
     $first = CourseOffering::factory()->for($this->period)->create();
     $second = CourseOffering::factory()->for($this->period)->create();
@@ -641,8 +641,16 @@ test('admin dapat mengedit beberapa pilihan mata kuliah dosen tanpa mengubah pen
     $update = route('admin.lecturers.update', $lecturer);
 
     $dataDosen = route('admin.lecturers.index');
-    $initial = $this->actingAs($this->admin)->get($dataDosen)->assertOk()->assertSee('Mata kuliah yang bisa diampu');
-    expect($initial->viewData('courseSelections')->get($lecturer->id))->toBe(['source' => [$existing->course_id], 'manual' => [], 'count' => 1]);
+    $initial = $this->actingAs($this->admin)->get($dataDosen)->assertOk()
+        ->assertSee('Mata kuliah yang bisa diampu')
+        ->assertDontSee(':disabled="formLecturer.source_course_ids?.includes($el.value)"', false);
+    expect($initial->viewData('courseSelections')->get($lecturer->id))->toBe([
+        'source' => [$existing->course_id],
+        'manual' => [],
+        'excluded' => [],
+        'selected' => [$existing->course_id],
+        'count' => 1,
+    ]);
 
     $this->put($update, [...$profile, 'course_selection_present' => '1', 'course_ids' => [$first->course_id, $second->course_id, $existing->course_id]])
         ->assertSessionHasNoErrors();
@@ -650,20 +658,39 @@ test('admin dapat mengedit beberapa pilihan mata kuliah dosen tanpa mengubah pen
 
     $updated = $this->get($dataDosen)->assertOk()->assertSee('3 MK')->viewData('courseSelections')->get($lecturer->id);
     expect($updated['count'])->toBe(3)
-        ->and($updated['manual'])->toEqualCanonicalizing([$first->course_id, $second->course_id, $existing->course_id]);
+        ->and($updated['manual'])->toEqualCanonicalizing([$first->course_id, $second->course_id])
+        ->and($updated['excluded'])->toBe([])
+        ->and($updated['selected'])->toEqualCanonicalizing([$first->course_id, $second->course_id, $existing->course_id]);
 
     $options = $this->get(route('admin.teaching.index'))->assertOk()->viewData('lecturerOptionsByOffering');
-    foreach ([$first, $second] as $offering) {
+    foreach ([$first, $second, $existing] as $offering) {
         expect(array_column($options->get($offering->id), 'id'))->toBe([$lecturer->id]);
     }
 
+    // Hilangkan semua centang termasuk mata kuliah yang sudah tercatat.
     $this->put($update, [...$profile, 'course_selection_present' => '1'])->assertSessionHasNoErrors();
-    expect($this->get($dataDosen)->assertOk()->viewData('courseSelections')->get($lecturer->id)['count'])->toBe(1);
-    $options = $this->get(route('admin.teaching.index'))->assertOk()->viewData('lecturerOptionsByOffering');
+    $afterUncheck = $this->get($dataDosen)->assertOk()->viewData('courseSelections')->get($lecturer->id);
+    expect($afterUncheck['count'])->toBe(0)
+        ->and($afterUncheck['manual'])->toBe([])
+        ->and($afterUncheck['excluded'])->toBe([$existing->course_id])
+        ->and($afterUncheck['selected'])->toBe([]);
 
+    $options = $this->get(route('admin.teaching.index'))->assertOk()->viewData('lecturerOptionsByOffering');
     expect($options->get($first->id))->toBe([])
         ->and($options->get($second->id))->toBe([])
+        ->and($options->get($existing->id))->toBe([])
         ->and($assignment->fresh())->not->toBeNull();
+
+    // Centang ulang mata kuliah sumber yang sebelumnya dikecualikan.
+    $this->put($update, [...$profile, 'course_selection_present' => '1', 'course_ids' => [$existing->course_id]])
+        ->assertSessionHasNoErrors();
+    $afterRecheck = $this->get($dataDosen)->assertOk()->viewData('courseSelections')->get($lecturer->id);
+    expect($afterRecheck['count'])->toBe(1)
+        ->and($afterRecheck['excluded'])->toBe([])
+        ->and($afterRecheck['selected'])->toBe([$existing->course_id]);
+
+    $options = $this->get(route('admin.teaching.index'))->assertOk()->viewData('lecturerOptionsByOffering');
+    expect(array_column($options->get($existing->id), 'id'))->toBe([$lecturer->id]);
 });
 
 test('dropdown penugasan menampilkan pengajar aktif dari mata kuliah dan semester yang sama', function () {

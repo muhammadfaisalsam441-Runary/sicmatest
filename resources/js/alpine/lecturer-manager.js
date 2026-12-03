@@ -49,14 +49,14 @@ export function lecturerManager(pageLecturerIds = [], initialLecturers = {}) {
         },
 
         get selectedCourseIds() {
-            return [...new Set([...(this.formLecturer.source_course_ids ?? []), ...this.formLecturer.course_ids])];
+            return this.formLecturer.course_ids ?? [];
         },
 
         toggleCourse(id, checked) {
-            if (this.formLecturer.source_course_ids?.includes(id)) return;
+            const current = this.formLecturer.course_ids ?? [];
             this.formLecturer.course_ids = checked
-                ? [...new Set([...this.formLecturer.course_ids, id])]
-                : this.formLecturer.course_ids.filter((courseId) => courseId !== id);
+                ? [...new Set([...current, id])]
+                : current.filter((courseId) => courseId !== id);
         },
 
         openCreateModal() {

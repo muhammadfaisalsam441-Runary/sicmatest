@@ -2,7 +2,6 @@
 
 namespace App\Services\Scheduling;
 
-use App\Enums\LecturerHomebase;
 use App\Enums\LecturerProfileStatus;
 use App\Enums\RoomType;
 use App\Models\Academic\ClassGroup;
@@ -160,7 +159,7 @@ class JtikSpreadsheetImportService
             if ($record['nip'] !== null && $lecturer?->nip !== null && $lecturer->nip !== $record['nip']) {
                 $lecturer = null;
             }
-            $lecturer ??= new Lecturer(['name' => $record['name'], 'source_name' => $record['name'], 'profile_status' => LecturerProfileStatus::Unverified, 'homebase' => LecturerHomebase::Jtik, 'is_active' => true]);
+            $lecturer ??= new Lecturer(['name' => $record['name'], 'source_name' => $record['name'], 'profile_status' => LecturerProfileStatus::Unverified, 'is_active' => true]);
             if ($lecturer->exists && $lecturer->trashed()) {
                 $lecturer->restore();
             }

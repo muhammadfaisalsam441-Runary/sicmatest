@@ -11,7 +11,15 @@ use Illuminate\Validation\Rule;
  */
 class BatchLecturerRequest extends FormRequest
 {
-    public const ACTIONS = ['verify', 'unverify', 'homebase_jtik', 'homebase_external', 'set_target_sks'];
+    public const ACTIONS = [
+        'verify',
+        'unverify',
+        'homebase_ptik',
+        'homebase_tekom',
+        'homebase_external',
+        'remove_leadership',
+        'set_target_sks',
+    ];
 
     public function authorize(): bool
     {

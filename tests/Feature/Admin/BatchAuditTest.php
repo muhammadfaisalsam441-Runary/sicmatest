@@ -3,6 +3,7 @@
 use App\Enums\LecturerHomebase;
 use App\Enums\LecturerProfileStatus;
 use App\Enums\ScheduleVersionStatus;
+use App\Models\Lecturer\LeadershipTerm;
 use App\Models\Lecturer\Lecturer;
 use App\Models\Room\Room;
 use App\Models\Scheduling\ScheduleSession;
@@ -40,17 +41,38 @@ test('aksi massal dosen tercatat di audit log', function () {
     $lecturers = Lecturer::factory()->count(3)->unverified()->create(['homebase' => null]);
 
     $this->actingAs($this->admin)->post(route('admin.lecturers.batch'), [
-        'action' => 'homebase_jtik',
+        'action' => 'homebase_ptik',
         'lecturer_ids' => $lecturers->pluck('id')->all(),
     ])->assertSessionHas('toast.title', 'Berhasil memperbarui 3 dosen');
 
-    expect(Lecturer::query()->where('homebase', LecturerHomebase::Jtik)->count())->toBe(3)
-        ->and(AuditLog::query()->where('action', 'lecturer.batch_homebase_jtik')->count())->toBe(3);
+    expect(Lecturer::query()->where('homebase', LecturerHomebase::Ptik)->count())->toBe(3)
+        ->and(AuditLog::query()->where('action', 'lecturer.batch_homebase_ptik')->count())->toBe(3);
 
     $this->post(route('admin.lecturers.batch'), ['action' => 'verify', 'lecturer_ids' => [$lecturers->first()->id]]);
 
     expect($lecturers->first()->fresh()->profile_status)->toBe(LecturerProfileStatus::Verified)
-        ->and(AuditLog::query()->where('action', 'lecturer.batch_verify')->value('before'))->toBe(['profile_status' => 'unverified', 'homebase' => 'jtik']);
+        ->and(AuditLog::query()->where('action', 'lecturer.batch_verify')->value('before'))->toBe(['profile_status' => 'unverified', 'homebase' => 'ptik']);
+
+    $this->post(route('admin.lecturers.batch'), [
+        'action' => 'homebase_tekom',
+        'lecturer_ids' => [$lecturers->last()->id],
+    ])->assertSessionHasNoErrors();
+
+    expect($lecturers->last()->fresh()->homebase)->toBe(LecturerHomebase::Tekom);
+
+    LeadershipTerm::factory()->for($lecturers->first())->create([
+        'position' => 'Ketua Prodi PTIK',
+        'valid_from' => '2026-01-01',
+        'valid_to' => null,
+    ]);
+
+    $this->post(route('admin.lecturers.batch'), [
+        'action' => 'remove_leadership',
+        'lecturer_ids' => [$lecturers->first()->id],
+    ])->assertSessionHasNoErrors();
+
+    expect($lecturers->first()->fresh()->isLeaderOn(now()))->toBeFalse()
+        ->and(AuditLog::query()->where('action', 'lecturer.batch_remove_leadership')->exists())->toBeTrue();
 });
 
 test('target SKS massal menolak maksimum yang lebih kecil dari target', function () {

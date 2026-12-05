@@ -60,13 +60,45 @@ export function lecturerManager(pageLecturerIds = [], initialLecturers = {}) {
         },
 
         openCreateModal() {
-            this.openEditModal({ homebase: 'jtik', profile_status: 'verified', target_sks: '12', max_sks: '16', course_ids: [] });
+            this.openEditModal({
+                homebase: 'ptik',
+                profile_status: 'verified',
+                is_leader: false,
+                leadership_position: '',
+                leadership_from: '',
+                leadership_to: '',
+                leadership_history: [],
+                target_sks: '12',
+                max_sks: '16',
+                course_ids: [],
+            });
         },
 
         openEditModal(data) {
-            this.formLecturer = { ...data };
+            this.formLecturer = {
+                ...data,
+                is_leader: Boolean(data.is_leader ?? data.leadership_position),
+                leadership_position: data.leadership_position ?? '',
+                leadership_from: data.leadership_from ?? '',
+                leadership_to: data.leadership_to ?? '',
+                leadership_history: data.leadership_history ?? [],
+            };
             this.courseQuery = '';
             this.formModalOpen = true;
+            this.$nextTick(() => window.renderIcons());
+        },
+
+        toggleLeadership(checked) {
+            this.formLecturer.is_leader = checked;
+            if (checked) {
+                if (!this.formLecturer.leadership_from) {
+                    this.formLecturer.leadership_from = new Date().toISOString().slice(0, 10);
+                }
+            } else {
+                this.formLecturer.leadership_position = '';
+                this.formLecturer.leadership_from = '';
+                this.formLecturer.leadership_to = '';
+            }
             this.$nextTick(() => window.renderIcons());
         },
 

@@ -22,7 +22,7 @@ class LecturerFactory extends Factory
         return [
             'name' => fake()->name(),
             'nidn' => fake()->unique()->numerify('00########'),
-            'homebase' => LecturerHomebase::Jtik,
+            'homebase' => LecturerHomebase::Ptik,
             'profile_status' => LecturerProfileStatus::Verified,
             'is_active' => true,
             'source_name' => null,

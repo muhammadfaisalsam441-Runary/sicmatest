@@ -31,7 +31,14 @@ class LecturerController extends Controller
     /**
      * @var array<string, string>
      */
-    public const FILTERS = ['semua' => 'Semua', 'jtik' => 'Homebase JTIK', 'luar' => 'Luar JTIK', 'pimpinan' => 'Pimpinan', 'verifikasi' => 'Perlu verifikasi'];
+    public const FILTERS = [
+        'semua' => 'Semua',
+        'ptik' => 'Homebase PTIK',
+        'tekom' => 'Homebase Teknik Komputer',
+        'luar' => 'Luar JTIK',
+        'pimpinan' => 'Pimpinan',
+        'verifikasi' => 'Perlu verifikasi',
+    ];
 
     /**
      * @var list<string>
@@ -110,9 +117,12 @@ class LecturerController extends Controller
             'total' => Lecturer::query()->count(),
             'unverified' => Lecturer::query()->where('profile_status', LecturerProfileStatus::Unverified)->count(),
             'missingNidn' => Lecturer::query()->where(fn (Builder $query) => $query->whereNull('nidn')->orWhere('nidn', ''))->count(),
-            'jtikCount' => Lecturer::query()->where('homebase', LecturerHomebase::Jtik)->count(),
+            'ptikCount' => Lecturer::query()->where('homebase', LecturerHomebase::Ptik)->count(),
+            'tekomCount' => Lecturer::query()->where('homebase', LecturerHomebase::Tekom)->count(),
             'externalCount' => Lecturer::query()->where('homebase', LecturerHomebase::External)->count(),
-            'leaderCount' => Lecturer::query()->whereHas('leadershipTerms', fn (Builder $query) => $query->activeOn(now()))->count(),
+            'leaderCount' => Lecturer::query()->whereHas('leadershipTerms', fn (Builder $query) => $query
+                ->whereNull('valid_to')
+                ->orWhereDate('valid_to', '>=', now()->toDateString()))->count(),
         ]);
     }
 
@@ -244,9 +254,12 @@ class LecturerController extends Controller
                 ->orWhere('nidn', 'like', "%{$keyword}%")
                 ->orWhere('nip', 'like', "%{$keyword}%")
             ))
-            ->when($filter === 'jtik', fn (Builder $query) => $query->where('homebase', LecturerHomebase::Jtik))
+            ->when($filter === 'ptik', fn (Builder $query) => $query->where('homebase', LecturerHomebase::Ptik))
+            ->when($filter === 'tekom', fn (Builder $query) => $query->where('homebase', LecturerHomebase::Tekom))
             ->when($filter === 'luar', fn (Builder $query) => $query->where('homebase', LecturerHomebase::External))
-            ->when($filter === 'pimpinan', fn (Builder $query) => $query->whereHas('leadershipTerms', fn (Builder $query) => $query->activeOn(now())))
+            ->when($filter === 'pimpinan', fn (Builder $query) => $query->whereHas('leadershipTerms', fn (Builder $query) => $query
+                ->whereNull('valid_to')
+                ->orWhereDate('valid_to', '>=', now()->toDateString())))
             ->when($filter === 'verifikasi', fn (Builder $query) => $query->where('profile_status', LecturerProfileStatus::Unverified))
             ->when($sort === 'homebase', fn (Builder $query) => $query->orderBy('homebase', $dir)->orderBy('name'))
             ->when($sort === 'status', fn (Builder $query) => $query->orderBy('profile_status', $dir)->orderBy('name'))
@@ -287,6 +300,16 @@ class LecturerController extends Controller
         $lecturers->save($lecturer, $request->validated());
 
         return back()->with('toast', ['type' => 'success', 'title' => "{$lecturer->name} disimpan"]);
+    }
+
+    public function removeLeadership(Lecturer $lecturer, LecturerService $lecturers): RedirectResponse
+    {
+        $removed = $lecturers->removeLeadership($lecturer);
+
+        return back()->with('toast', [
+            'type' => $removed ? 'success' : 'info',
+            'title' => $removed ? "Status pimpinan {$lecturer->name} dicabut" : "{$lecturer->name} tidak memiliki status pimpinan aktif atau terjadwal",
+        ]);
     }
 
     public function import(ImportLecturersRequest $request, LecturerService $lecturers): RedirectResponse

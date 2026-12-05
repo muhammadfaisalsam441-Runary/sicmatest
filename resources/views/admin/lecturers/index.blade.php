@@ -24,9 +24,11 @@
             'functional_position' => old('functional_position', ''),
             'homebase' => old('homebase', ''),
             'profile_status' => old('profile_status', 'verified'),
+            'is_leader' => filter_var(old('is_leader', old('leadership_position') ? '1' : '0'), FILTER_VALIDATE_BOOLEAN),
             'leadership_position' => old('leadership_position', ''),
             'leadership_from' => old('leadership_from', ''),
             'leadership_to' => old('leadership_to', ''),
+            'leadership_history' => [],
             'target_sks' => old('target_sks', ''),
             'max_sks' => old('max_sks', ''),
             'course_ids' => array_map('strval', (array) old('course_ids', [])),
@@ -84,13 +86,21 @@
                     <i data-lucide="triangle-alert" class="size-3.5 shrink-0" aria-hidden="true"></i>
                     <span>Perlu Verifikasi ({{ $unverified }})</span>
                 </a>
-                <a href="{{ route('admin.lecturers.index', array_filter(['filter' => 'jtik', 'q' => $keyword, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
+                <a href="{{ route('admin.lecturers.index', array_filter(['filter' => 'ptik', 'q' => $keyword, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
                    @class([
                        'rounded-full px-3 py-1 text-xs font-semibold transition',
-                       'bg-primary text-white' => $filter === 'jtik',
-                       'bg-page text-muted hover:text-ink hover:bg-border' => $filter !== 'jtik',
+                       'bg-primary text-white' => $filter === 'ptik',
+                       'bg-page text-muted hover:text-ink hover:bg-border' => $filter !== 'ptik',
                    ])>
-                    Homebase JTIK ({{ $jtikCount }})
+                    Homebase PTIK ({{ $ptikCount }})
+                </a>
+                <a href="{{ route('admin.lecturers.index', array_filter(['filter' => 'tekom', 'q' => $keyword, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
+                   @class([
+                       'rounded-full px-3 py-1 text-xs font-semibold transition',
+                       'bg-primary text-white' => $filter === 'tekom',
+                       'bg-page text-muted hover:text-ink hover:bg-border' => $filter !== 'tekom',
+                   ])>
+                    Homebase Teknik Komputer ({{ $tekomCount }})
                 </a>
                 <a href="{{ route('admin.lecturers.index', array_filter(['filter' => 'luar', 'q' => $keyword, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
                    @class([
@@ -206,7 +216,18 @@
                     <tbody class="divide-y divide-border">
                         @forelse ($lecturers as $index => $lecturer)
                             @php
-                                $term = $lecturer->leadershipTerms->first(fn ($term) => $term->isActiveOn(now()));
+                                $activeTerm = $lecturer->leadershipTerms->first(fn ($term) => $term->isActiveOn(now()));
+                                $upcomingTerm = $activeTerm
+                                    ? null
+                                    : $lecturer->leadershipTerms
+                                        ->filter(fn ($term) => $term->valid_from->isFuture())
+                                        ->sortBy('valid_from')
+                                        ->first();
+                                $currentTerm = $activeTerm ?? $upcomingTerm;
+                                $pastTerms = $lecturer->leadershipTerms
+                                    ->filter(fn ($term) => $term->valid_to !== null && $term->valid_to->isPast())
+                                    ->sortByDesc('valid_to')
+                                    ->values();
                                 $target = $lecturer->loadTargets->first();
                                 $isVerified = $lecturer->profile_status === LecturerProfileStatus::Verified;
                                 $selection = $courseSelections[$lecturer->id];
@@ -221,9 +242,15 @@
                                     'functional_position' => $lecturer->functional_position,
                                     'homebase' => $lecturer->homebase?->value,
                                     'profile_status' => $lecturer->profile_status->value,
-                                    'leadership_position' => $term?->position,
-                                    'leadership_from' => $term?->valid_from?->toDateString(),
-                                    'leadership_to' => $term?->valid_to?->toDateString(),
+                                    'is_leader' => $currentTerm !== null,
+                                    'leadership_position' => $currentTerm?->position,
+                                    'leadership_from' => $currentTerm?->valid_from?->toDateString(),
+                                    'leadership_to' => $currentTerm?->valid_to?->toDateString(),
+                                    'leadership_history' => $pastTerms->map(fn ($term): array => [
+                                        'position' => $term->position,
+                                        'from' => $term->valid_from->format('d M Y'),
+                                        'to' => $term->valid_to->format('d M Y'),
+                                    ])->all(),
                                     'target_sks' => $target?->target_sks !== null ? (int) $target->target_sks : null,
                                     'max_sks' => $target?->max_sks !== null ? (int) $target->max_sks : null,
                                     'course_ids' => array_map('strval', $selection['selected']),
@@ -282,13 +309,13 @@
                                 {{-- Homebase / Prodi --}}
                                 <td class="px-4 py-3">
                                     <div x-show="!editMode">
-                                        @if ($lecturer->homebase === LecturerHomebase::Jtik)
+                                        @if ($lecturer->homebase === LecturerHomebase::Ptik || $lecturer->homebase === LecturerHomebase::Tekom)
                                             <span class="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary-soft/60 px-2.5 py-0.5 text-xs font-semibold text-primary">
-                                                <i data-lucide="building-2" class="size-3.5"></i> JTIK
+                                                <i data-lucide="building-2" class="size-3.5" aria-hidden="true"></i> {{ $lecturer->homebase->shortLabel() }}
                                             </span>
                                         @elseif ($lecturer->homebase === LecturerHomebase::External)
                                             <span class="inline-flex items-center gap-1.5 rounded-full border border-border bg-page px-2.5 py-0.5 text-xs font-medium text-muted">
-                                                <i data-lucide="globe" class="size-3.5"></i> Luar JTIK
+                                                <i data-lucide="globe" class="size-3.5" aria-hidden="true"></i> {{ $lecturer->homebase->shortLabel() }}
                                             </span>
                                         @else
                                             <span class="text-xs text-muted/60 italic">Belum diatur</span>
@@ -300,9 +327,10 @@
                                     <div x-show="editMode" x-cloak>
                                         <select form="bulkLecturerForm" name="lecturers[{{ $index }}][homebase]"
                                                 x-model="lecturersData[{{ $lecturer->id }}].homebase" :disabled="!editMode"
-                                                class="w-32 rounded-control border border-border bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-primary focus:outline-none">
+                                                class="w-36 rounded-control border border-border bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-primary focus:outline-none">
                                             <option value="">Belum diatur</option>
-                                            <option value="jtik">JTIK</option>
+                                            <option value="ptik">PTIK</option>
+                                            <option value="tekom">Teknik Komputer</option>
                                             <option value="external">Luar JTIK</option>
                                         </select>
                                     </div>
@@ -311,12 +339,22 @@
                                 {{-- Status & Peran --}}
                                 <td class="px-4 py-3">
                                     <div x-show="!editMode" class="flex flex-col gap-1 items-start">
-                                        @if ($term)
+                                        @if ($activeTerm)
                                             <span class="inline-flex items-center gap-1 rounded bg-danger-soft px-1.5 py-0.5 text-[10px] font-bold text-danger border border-danger/20" title="Bebas jadwal Kamis">
-                                                <i data-lucide="shield-check" class="size-3"></i>
-                                                {{ $term->position }}
+                                                <i data-lucide="shield-check" class="size-3" aria-hidden="true"></i>
+                                                {{ $activeTerm->position }}
                                             </span>
-                                            <span class="text-[10px] text-muted">tidak dijadwalkan Kamis</span>
+                                            <span class="text-[10px] text-muted">
+                                                tidak dijadwalkan Kamis{{ $activeTerm->valid_to ? ' · s.d. '.$activeTerm->valid_to->format('d M Y') : '' }}
+                                            </span>
+                                        @elseif ($upcomingTerm)
+                                            <span class="inline-flex items-center gap-1 rounded border border-primary/25 bg-primary-soft px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                                <i data-lucide="calendar-clock" class="size-3" aria-hidden="true"></i>
+                                                Terjadwal: {{ $upcomingTerm->position }}
+                                            </span>
+                                            <span class="text-[10px] text-muted">
+                                                mulai {{ $upcomingTerm->valid_from->format('d M Y') }}{{ $upcomingTerm->valid_to ? ' – '.$upcomingTerm->valid_to->format('d M Y') : '' }}
+                                            </span>
                                         @endif
                                         <x-status-badge :variant="$isVerified ? 'success' : 'warning'">
                                             {{ $lecturer->profile_status->label() }}
@@ -376,6 +414,26 @@
                                             </form>
                                         @endunless
 
+                                        @if ($currentTerm)
+                                            <div x-data="{ confirming: false }" class="inline-flex items-center gap-1">
+                                                <button type="button"
+                                                        x-show="!confirming"
+                                                        @click="confirming = true"
+                                                        class="inline-flex items-center gap-1 rounded-control border border-danger/30 bg-danger-soft/40 px-2 py-1 text-xs font-semibold text-danger hover:bg-danger hover:text-white transition cursor-pointer"
+                                                        title="Cabut status pimpinan">
+                                                    <span>Cabut Pimpinan</span>
+                                                </button>
+                                                <div x-show="confirming" x-cloak class="inline-flex items-center gap-1">
+                                                    <button type="button" @click="confirming = false" class="rounded-control border border-border bg-surface px-2 py-1 text-[11px] font-medium text-muted hover:text-ink cursor-pointer">Batal</button>
+                                                    <form method="POST" action="{{ route('admin.lecturers.leadership.destroy', $lecturer) }}" class="inline">
+                                                        @csrf
+                                                        @method('DELETE')
+                                                        <button type="submit" class="rounded-control bg-danger px-2 py-1 text-[11px] font-semibold text-white hover:bg-danger/90 cursor-pointer">Ya, Cabut</button>
+                                                    </form>
+                                                </div>
+                                            </div>
+                                        @endif
+
                                         <button type="button" @click="openEditModal(@js($editData))"
                                                 class="inline-flex items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary-soft hover:border-primary/40 transition cursor-pointer"
                                                 title="Ubah data dosen">
@@ -422,16 +480,25 @@
                 Verifikasi Sekaligus
             </button>
 
-            {{-- 3. Set Homebase JTIK --}}
-            <button type="button" @click="submitBatch('homebase_jtik')" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-surface/10 px-3 py-1.5 text-xs font-semibold text-surface transition hover:bg-surface/20">
+            {{-- 3. Set Homebase Prodi & Cabut Pimpinan --}}
+            <button type="button" @click="submitBatch('homebase_ptik')" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-surface/10 px-3 py-1.5 text-xs font-semibold text-surface transition hover:bg-surface/20">
                 <i data-lucide="building-2" class="size-3.5" aria-hidden="true"></i>
-                Set Homebase JTIK
+                Set PTIK
             </button>
 
-            {{-- 4. Set Homebase Luar JTIK --}}
+            <button type="button" @click="submitBatch('homebase_tekom')" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-surface/10 px-3 py-1.5 text-xs font-semibold text-surface transition hover:bg-surface/20">
+                <i data-lucide="cpu" class="size-3.5" aria-hidden="true"></i>
+                Set Tekom
+            </button>
+
             <button type="button" @click="submitBatch('homebase_external')" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-surface/10 px-3 py-1.5 text-xs font-semibold text-surface transition hover:bg-surface/20">
                 <i data-lucide="globe" class="size-3.5" aria-hidden="true"></i>
                 Set Luar JTIK
+            </button>
+
+            <button type="button" @click="submitBatch('remove_leadership')" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-danger/80 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-danger">
+                <i data-lucide="shield-off" class="size-3.5" aria-hidden="true"></i>
+                Cabut Pimpinan
             </button>
         </x-batch-action-bar>
 

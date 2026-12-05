@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Enums\LecturerHomebase;
 use App\Enums\LecturerProfileStatus;
 use App\Models\Lecturer\Lecturer;
 use Illuminate\Database\Seeder;
@@ -57,7 +56,6 @@ class LecturerRosterSeeder extends Seeder
             $lecturer->fill([
                 'name' => $row['Nama di SICMA'],
                 'nip' => $row['NIP'],
-                'homebase' => LecturerHomebase::Jtik,
                 'profile_status' => LecturerProfileStatus::Verified,
                 'rank' => Str::squish($row['Pangkat']),
                 'grade' => Str::squish($row['Gol.']),

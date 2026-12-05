@@ -22,7 +22,7 @@
                 <x-alert variant="danger">{{ $errors->first() }}</x-alert>
             @endif
             <p class="text-xs text-muted">
-                Format kolom file (Excel / CSV): <strong class="text-ink">Nama, NIP, NIDN, Homebase</strong> (JTIK / Luar JTIK), <strong class="text-ink">Pangkat, Gol., Jabatan</strong>. Baris dicocokkan lewat NIP, NIDN, lalu nama; dosen dengan NIP atau NIDN otomatis berstatus terverifikasi.
+                Format kolom file (Excel / CSV): <strong class="text-ink">Nama, NIP, NIDN, Homebase</strong> (PTIK / Teknik Komputer / Luar JTIK), <strong class="text-ink">Pangkat, Gol., Jabatan</strong>. Baris dicocokkan lewat NIP, NIDN, lalu nama; dosen dengan NIP atau NIDN otomatis berstatus terverifikasi.
             </p>
             <div>
                 <label for="lecturer-import-file" class="mb-1 block text-xs font-medium text-muted">Pilih Berkas Excel / CSV</label>

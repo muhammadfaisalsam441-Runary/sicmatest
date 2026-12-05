@@ -2,6 +2,7 @@
 
 use App\Models\Lecturer\LeadershipTerm;
 use App\Models\Lecturer\Lecturer;
+use App\Models\User\User;
 use App\Services\Academic\LecturerService;
 use Carbon\CarbonImmutable;
 
@@ -74,4 +75,60 @@ test('mengubah jabatan menonaktifkan jabatan lama dan mengosongkan jabatan tidak
     expect($lecturer->leadershipTerms()->count())->toBe(2);
     $term2->refresh();
     expect($term2->valid_to)->not->toBeNull(); // Jabatan kedua juga dinonaktifkan
+});
+
+test('admin dapat menunjuk, menjadwalkan, dan mencabut status pimpinan dosen mana pun lewat controller', function () {
+    $admin = User::factory()->admin()->create();
+    $lecturer = Lecturer::factory()->create(['name' => 'Dr. Dosen Biasa']);
+    $other = Lecturer::factory()->create(['name' => 'Dr. Kaprodi Baru']);
+
+    // 1. Tunjuk dosen sebagai pimpinan tanpa perlu mengisi tanggal mulai secara manual (default hari ini).
+    $this->actingAs($admin)
+        ->put(route('admin.lecturers.update', $lecturer), [
+            'name' => $lecturer->name,
+            'profile_status' => 'verified',
+            'is_leader' => '1',
+            'leadership_position' => 'Ketua Prodi PTIK',
+            'leadership_from' => '',
+            'leadership_to' => now()->addMonths(6)->toDateString(),
+        ])
+        ->assertRedirect()
+        ->assertSessionHasNoErrors();
+
+    expect($lecturer->fresh()->isLeaderOn(now()))->toBeTrue()
+        ->and($lecturer->leadershipTerms()->sole()->position)->toBe('Ketua Prodi PTIK');
+
+    // 2. Cabut status pimpinan langsung 1 klik.
+    $this->delete(route('admin.lecturers.leadership.destroy', $lecturer))
+        ->assertRedirect()
+        ->assertSessionHas('toast.type', 'success');
+
+    expect($lecturer->fresh()->isLeaderOn(now()))->toBeFalse();
+
+    // 3. Jadwalkan pimpinan masa depan untuk dosen lain lalu batalkan via toggle is_leader = 0.
+    $futureStart = now()->addWeek()->toDateString();
+    $this->put(route('admin.lecturers.update', $other), [
+        'name' => $other->name,
+        'profile_status' => 'verified',
+        'is_leader' => '1',
+        'leadership_position' => 'Ketua Jurusan',
+        'leadership_from' => $futureStart,
+    ])->assertSessionHasNoErrors();
+
+    expect($other->fresh()->isLeaderOn(now()))->toBeFalse()
+        ->and($other->fresh()->isLeaderOn(CarbonImmutable::parse($futureStart)))->toBeTrue();
+
+    $this->get(route('admin.lecturers.index', ['filter' => 'pimpinan']))
+        ->assertOk()
+        ->assertSee('Dr. Kaprodi Baru')
+        ->assertSee('Terjadwal: Ketua Jurusan');
+
+    $this->put(route('admin.lecturers.update', $other), [
+        'name' => $other->name,
+        'profile_status' => 'verified',
+        'is_leader' => '0',
+        'leadership_position' => '',
+    ])->assertSessionHasNoErrors();
+
+    expect($other->fresh()->isLeaderOn(CarbonImmutable::parse($futureStart)))->toBeFalse();
 });

@@ -556,7 +556,7 @@ test('admin menambah dosen pimpinan dengan target beban kosong', function () {
     $this->actingAs($this->admin)->post(route('admin.lecturers.store'), [
         'name' => 'Dr. Hendra Saputra',
         'profile_status' => 'verified',
-        'homebase' => 'jtik',
+        'homebase' => 'ptik',
         'leadership_position' => 'Ketua Jurusan',
         'leadership_from' => '2025-01-01',
         'target_sks' => 16,
@@ -566,7 +566,7 @@ test('admin menambah dosen pimpinan dengan target beban kosong', function () {
     $this->actingAs($this->admin)->post(route('admin.lecturers.store'), [
         'name' => 'Dr. Hendra Saputra',
         'profile_status' => 'verified',
-        'homebase' => 'jtik',
+        'homebase' => 'ptik',
         'leadership_position' => 'Ketua Jurusan',
         'leadership_from' => '2025-01-01',
     ])->assertRedirect(route('admin.lecturers.index'));
@@ -581,7 +581,7 @@ test('admin menambah dosen pimpinan dengan target beban kosong', function () {
     $this->put(route('admin.lecturers.update', $lecturer), [
         'name' => 'Dr. Hendra Saputra',
         'profile_status' => 'verified',
-        'homebase' => 'jtik',
+        'homebase' => 'ptik',
         'leadership_position' => '',
     ])->assertRedirect(route('admin.lecturers.index', ['filter' => 'pimpinan']));
 
@@ -590,12 +590,15 @@ test('admin menambah dosen pimpinan dengan target beban kosong', function () {
 
 test('impor dosen dari CSV memperbarui nama yang ada dan menandai yang tanpa NIDN', function () {
     Lecturer::factory()->unverified()->create(['name' => 'Bpk. Arman']);
-    $csv = "Nama,NIDN,Homebase\nBpk. Arman,0912345678,JTIK\nIbu Baru,,Luar JTIK\n";
+    $csv = "Nama,NIDN,Homebase\nBpk. Arman,0912345678,PTIK\nIbu Tekom,0912345679,Teknik Komputer\nIbu Baru,,Luar JTIK\n";
 
     $this->actingAs($this->admin)->post(route('admin.lecturers.import'), ['file' => UploadedFile::fake()->createWithContent('dosen.csv', $csv)])->assertSessionHas('toast');
 
     expect(Lecturer::query()->where('nidn', '0912345678')->value('profile_status'))->toBe(LecturerProfileStatus::Verified)
-        ->and(Lecturer::query()->where('name', 'Ibu Baru')->value('profile_status'))->toBe(LecturerProfileStatus::Unverified);
+        ->and(Lecturer::query()->where('nidn', '0912345678')->value('homebase'))->toBe(LecturerHomebase::Ptik)
+        ->and(Lecturer::query()->where('nidn', '0912345679')->value('homebase'))->toBe(LecturerHomebase::Tekom)
+        ->and(Lecturer::query()->where('name', 'Ibu Baru')->value('profile_status'))->toBe(LecturerProfileStatus::Unverified)
+        ->and(Lecturer::query()->where('name', 'Ibu Baru')->value('homebase'))->toBe(LecturerHomebase::External);
 });
 
 test('admin dapat melakukan aksi massal verifikasi, set homebase, dan target sks dosen', function () {
@@ -611,12 +614,17 @@ test('admin dapat melakukan aksi massal verifikasi, set homebase, dan target sks
         ->and($dosen2->fresh()->profile_status)->toBe(LecturerProfileStatus::Verified);
 
     $this->post(route('admin.lecturers.batch'), [
-        'action' => 'homebase_jtik',
-        'lecturer_ids' => [$dosen1->id, $dosen2->id],
+        'action' => 'homebase_ptik',
+        'lecturer_ids' => [$dosen1->id],
     ])->assertRedirect();
 
-    expect($dosen1->fresh()->homebase)->toBe(LecturerHomebase::Jtik)
-        ->and($dosen2->fresh()->homebase)->toBe(LecturerHomebase::Jtik);
+    $this->post(route('admin.lecturers.batch'), [
+        'action' => 'homebase_tekom',
+        'lecturer_ids' => [$dosen2->id],
+    ])->assertRedirect();
+
+    expect($dosen1->fresh()->homebase)->toBe(LecturerHomebase::Ptik)
+        ->and($dosen2->fresh()->homebase)->toBe(LecturerHomebase::Tekom);
 
     $this->post(route('admin.lecturers.batch'), [
         'action' => 'set_target_sks',
@@ -637,7 +645,7 @@ test('admin dapat mengedit dan mengecualikan pilihan mata kuliah dosen tanpa men
     $assignment = TeachingAssignment::factory()->for($existing, 'courseOffering')->for($lecturer)->create();
     $parallel = CourseOffering::factory()->for($this->period)->for($existing->course)->create();
     TeachingAssignment::factory()->for($parallel, 'courseOffering')->for($lecturer)->create();
-    $profile = ['name' => $lecturer->name, 'nidn' => $lecturer->nidn, 'homebase' => 'jtik', 'profile_status' => 'verified'];
+    $profile = ['name' => $lecturer->name, 'nidn' => $lecturer->nidn, 'homebase' => 'ptik', 'profile_status' => 'verified'];
     $update = route('admin.lecturers.update', $lecturer);
 
     $dataDosen = route('admin.lecturers.index');
@@ -1098,10 +1106,15 @@ test('penerapan fase di TeachingPhasePlanner apply disinkronkan ke draf aktif', 
     expect($session->lecturers->pluck('id')->count())->toBe(2);
 });
 
-test('data dosen mendukung sortir, ekspor csv, dan edit massal inline', function () {
+test('data dosen mendukung sortir, filter homebase prodi, ekspor csv, dan edit massal inline', function () {
     $alpha = Lecturer::factory()->create([
         'name' => 'Dr. Alpha',
-        'homebase' => LecturerHomebase::Jtik,
+        'homebase' => LecturerHomebase::Ptik,
+        'profile_status' => LecturerProfileStatus::Verified,
+    ]);
+    $gamma = Lecturer::factory()->create([
+        'name' => 'Dr. Gamma',
+        'homebase' => LecturerHomebase::Tekom,
         'profile_status' => LecturerProfileStatus::Verified,
     ]);
     $beta = Lecturer::factory()->create([
@@ -1117,6 +1130,17 @@ test('data dosen mendukung sortir, ekspor csv, dan edit massal inline', function
         ->get(route('admin.lecturers.index', ['sort' => 'target_sks', 'dir' => 'desc']))
         ->assertOk()
         ->assertSeeInOrder(['Dr. Beta', 'Dr. Alpha']);
+
+    $this->get(route('admin.lecturers.index', ['filter' => 'ptik']))
+        ->assertOk()
+        ->assertSee('Dr. Alpha')
+        ->assertDontSee('Dr. Gamma')
+        ->assertDontSee('Dr. Beta');
+
+    $this->get(route('admin.lecturers.index', ['filter' => 'tekom']))
+        ->assertOk()
+        ->assertSee('Dr. Gamma')
+        ->assertDontSee('Dr. Alpha');
 
     $export = $this->actingAs($this->admin)
         ->get(route('admin.lecturers.export', ['q' => 'Alpha']))
@@ -1134,7 +1158,7 @@ test('data dosen mendukung sortir, ekspor csv, dan edit massal inline', function
                     'name' => 'Prof. Alpha',
                     'nip' => '198001012005011001',
                     'nidn' => '0001018001',
-                    'homebase' => LecturerHomebase::Jtik->value,
+                    'homebase' => LecturerHomebase::Tekom->value,
                     'profile_status' => LecturerProfileStatus::Verified->value,
                     'target_sks' => 10,
                     'max_sks' => 16,

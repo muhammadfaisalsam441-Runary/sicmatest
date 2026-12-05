@@ -43,8 +43,9 @@
                 <div>
                     <label for="lecturer-homebase" class="mb-1 block text-xs font-medium text-muted">Asal / Homebase</label>
                     <select id="lecturer-homebase" name="homebase" x-model="formLecturer.homebase" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                        <option value="">Belum diverifikasi</option>
-                        <option value="jtik">Homebase JTIK</option>
+                        <option value="">Belum diatur</option>
+                        <option value="ptik">Homebase PTIK</option>
+                        <option value="tekom">Homebase Teknik Komputer</option>
                         <option value="external">Luar JTIK</option>
                     </select>
                     @if ($oldForm === 'lecturer') @error('homebase') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
@@ -80,25 +81,69 @@
                 @if ($oldForm === 'lecturer') @error('profile_status') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
             </div>
 
-            {{-- Jabatan Pimpinan --}}
+            {{-- Jabatan & Status Pimpinan --}}
             <div class="flex flex-col gap-3 rounded-lg border border-border bg-page/50 p-3">
-                <div>
-                    <label for="lecturer-leadership-position" class="mb-1 block text-xs font-semibold text-ink">Jabatan Pimpinan (Opsional)</label>
-                    <input id="lecturer-leadership-position" type="text" name="leadership_position" x-model="formLecturer.leadership_position" placeholder="Contoh: Ketua Jurusan / Sekretaris Jurusan" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                    <p class="mt-1 text-[11px] text-muted">Dosen pimpinan otomatis tidak dijadwalkan pada hari Kamis.</p>
+                <input type="hidden" name="is_leader" :value="formLecturer.is_leader ? '1' : '0'">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
+                        <input type="checkbox"
+                               :checked="Boolean(formLecturer.is_leader)"
+                               @change="toggleLeadership($event.target.checked)"
+                               class="size-4 rounded border-border text-primary focus:ring-primary">
+                        <span>Tandai sebagai Pimpinan (bebas jadwal hari Kamis)</span>
+                    </label>
+                    <button type="button"
+                            x-show="formLecturer.is_leader"
+                            x-cloak
+                            @click="toggleLeadership(false)"
+                            class="text-xs font-semibold text-danger hover:underline cursor-pointer">
+                        Cabut Status Pimpinan
+                    </button>
                 </div>
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2" x-show="formLecturer.leadership_position">
+
+                <div class="flex flex-col gap-3" x-show="formLecturer.is_leader" x-cloak>
                     <div>
-                        <label for="lecturer-leadership-from" class="mb-1 block text-xs font-medium text-muted">Mulai Menjabat</label>
-                        <input id="lecturer-leadership-from" type="date" name="leadership_from" x-model="formLecturer.leadership_from" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                        @if ($oldForm === 'lecturer') @error('leadership_from') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
+                        <label for="lecturer-leadership-position" class="mb-1 block text-xs font-medium text-muted">Nama Jabatan Pimpinan <span class="text-danger">*</span></label>
+                        <input id="lecturer-leadership-position"
+                               type="text"
+                               name="leadership_position"
+                               list="leadership-position-suggestions"
+                               x-model="formLecturer.leadership_position"
+                               :required="Boolean(formLecturer.is_leader)"
+                               placeholder="Contoh: Ketua Jurusan / Kaprodi PTIK / Sekretaris Jurusan"
+                               class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                        <datalist id="leadership-position-suggestions">
+                            <option value="Ketua Jurusan">
+                            <option value="Sekretaris Jurusan">
+                            <option value="Ketua Prodi PTIK">
+                            <option value="Ketua Prodi Teknik Komputer">
+                            <option value="Kepala Laboratorium">
+                        </datalist>
+                        @if ($oldForm === 'lecturer') @error('leadership_position') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
                     </div>
-                    <div>
-                        <label for="lecturer-leadership-to" class="mb-1 block text-xs font-medium text-muted">Akhir Menjabat</label>
-                        <input id="lecturer-leadership-to" type="date" name="leadership_to" x-model="formLecturer.leadership_to" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                        @if ($oldForm === 'lecturer') @error('leadership_to') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                            <label for="lecturer-leadership-from" class="mb-1 block text-xs font-medium text-muted">Mulai Menjabat</label>
+                            <input id="lecturer-leadership-from" type="date" name="leadership_from" x-model="formLecturer.leadership_from" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            @if ($oldForm === 'lecturer') @error('leadership_from') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
+                        </div>
+                        <div>
+                            <label for="lecturer-leadership-to" class="mb-1 block text-xs font-medium text-muted">Akhir Menjabat (Opsional)</label>
+                            <input id="lecturer-leadership-to" type="date" name="leadership_to" x-model="formLecturer.leadership_to" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            @if ($oldForm === 'lecturer') @error('leadership_to') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
+                        </div>
                     </div>
+                    <p class="text-[11px] text-muted">Tanggal mulai otomatis diisi hari ini bila dikosongkan. Isi tanggal akhir bila ingin berakhir otomatis di masa depan.</p>
                 </div>
+
+                <template x-if="formLecturer.leadership_history?.length > 0">
+                    <div class="border-t border-border pt-2 text-[11px] text-muted">
+                        <span class="font-medium text-ink">Riwayat sebelumnya:</span>
+                        <template x-for="(item, idx) in formLecturer.leadership_history" :key="idx">
+                            <div x-text="`${item.position} (${item.from} – ${item.to})`"></div>
+                        </template>
+                    </div>
+                </template>
             </div>
 
             {{-- Target & Maks SKS --}}

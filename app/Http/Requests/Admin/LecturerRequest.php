@@ -37,9 +37,10 @@ class LecturerRequest extends FormRequest
             'grade' => ['nullable', 'string', 'max:10'],
             'functional_position' => ['nullable', 'string', 'max:60'],
             'profile_status' => ['required', Rule::enum(LecturerProfileStatus::class)],
-            'leadership_position' => ['nullable', 'string', 'max:80'],
-            'leadership_from' => ['nullable', 'required_with:leadership_position', 'date'],
-            'leadership_to' => ['nullable', 'date', 'after_or_equal:leadership_from'],
+            'is_leader' => ['sometimes', 'boolean'],
+            'leadership_position' => ['nullable', 'required_if:is_leader,1,true', 'string', 'max:80'],
+            'leadership_from' => ['nullable', 'date'],
+            'leadership_to' => ['nullable', 'date', ...($this->filled('leadership_from') ? ['after_or_equal:leadership_from'] : [])],
             'target_sks' => ['nullable', 'integer', 'min:0', 'max:60'],
             'max_sks' => ['nullable', 'integer', 'min:0', 'max:60', ...($this->filled('target_sks') ? ['gte:target_sks'] : [])],
             'course_selection_present' => ['sometimes', 'accepted'],
@@ -56,6 +57,7 @@ class LecturerRequest extends FormRequest
         return [
             'max_sks.gte' => 'Maksimum SKS harus lebih besar atau sama dengan target SKS.',
             'nip.regex' => 'NIP terdiri atas 18 angka.',
+            'leadership_position.required_if' => 'Isi nama jabatan pimpinan atau matikan status pimpinan.',
         ];
     }
 

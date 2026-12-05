@@ -7,7 +7,8 @@ namespace App\Enums;
  */
 enum LecturerHomebase: string
 {
-    case Jtik = 'jtik';
+    case Ptik = 'ptik';
+    case Tekom = 'tekom';
     case External = 'external';
 
     /**
@@ -16,7 +17,20 @@ enum LecturerHomebase: string
     public function label(): string
     {
         return match ($this) {
-            self::Jtik => 'Homebase JTIK',
+            self::Ptik => 'Homebase PTIK',
+            self::Tekom => 'Homebase Teknik Komputer',
+            self::External => 'Luar JTIK',
+        };
+    }
+
+    /**
+     * Label ringkas untuk lencana tabel.
+     */
+    public function shortLabel(): string
+    {
+        return match ($this) {
+            self::Ptik => 'PTIK',
+            self::Tekom => 'Teknik Komputer',
             self::External => 'Luar JTIK',
         };
     }

@@ -68,26 +68,62 @@ class LecturerService
             $today = now()->toDateString();
             $yesterday = now()->subDay()->toDateString();
 
-            $terminateActiveTerms = function (?string $exceptPosition = null) use ($lecturer, $today, $yesterday): void {
+            $terminateTerms = function (?string $exceptPosition = null, bool $includeFuture = false) use ($lecturer, $today, $yesterday): bool {
                 $baseQuery = fn () => $lecturer->leadershipTerms()
-                    ->activeOn(now())
+                    ->when(
+                        $includeFuture,
+                        fn ($query) => $query->where(fn ($q) => $q->whereNull('valid_to')->orWhereDate('valid_to', '>=', $today)),
+                        fn ($query) => $query->activeOn(now()),
+                    )
                     ->when($exceptPosition !== null, fn ($query) => $query->where('position', '!=', $exceptPosition));
 
-                $baseQuery()->whereDate('valid_from', '<', $today)->update(['valid_to' => $yesterday]);
-                $baseQuery()->whereDate('valid_from', '>=', $today)->delete();
+                $ended = (clone $baseQuery())->whereDate('valid_from', '<', $today)->update(['valid_to' => $yesterday]);
+                $deleted = (clone $baseQuery())->whereDate('valid_from', '>=', $today)->delete();
+
+                return ($ended + $deleted) > 0;
             };
 
-            if (! empty($data['leadership_position'])) {
-                $terminateActiveTerms($data['leadership_position']);
+            $hasLeadershipInput = array_key_exists('is_leader', $data) || array_key_exists('leadership_position', $data);
+            $isLeader = array_key_exists('is_leader', $data)
+                ? filter_var($data['is_leader'], FILTER_VALIDATE_BOOLEAN)
+                : ! empty($data['leadership_position']);
 
-                $lecturer->leadershipTerms()->updateOrCreate(
-                    ['position' => $data['leadership_position']],
-                    ['valid_from' => $data['leadership_from'], 'valid_to' => $data['leadership_to'] ?? null],
-                );
+            if ($isLeader && ! empty($data['leadership_position'])) {
+                $position = trim((string) $data['leadership_position']);
+                $from = ! empty($data['leadership_from']) ? $data['leadership_from'] : $today;
+                $to = ! empty($data['leadership_to']) ? $data['leadership_to'] : null;
+
+                $terminateTerms($position, array_key_exists('is_leader', $data));
+
+                $existingTerm = $lecturer->leadershipTerms()
+                    ->where('position', $position)
+                    ->where(fn ($query) => $query->whereNull('valid_to')->orWhereDate('valid_to', '>=', $today))
+                    ->orderByDesc('valid_from')
+                    ->first();
+
+                if ($existingTerm !== null) {
+                    $existingTerm->update(['valid_from' => $from, 'valid_to' => $to]);
+                } else {
+                    $lecturer->leadershipTerms()->create([
+                        'position' => $position,
+                        'valid_from' => $from,
+                        'valid_to' => $to,
+                    ]);
+                }
+
                 $lecturer->unsetRelation('leadershipTerms');
-            } elseif (array_key_exists('leadership_position', $data)) {
-                $terminateActiveTerms();
+                $this->audit->log('lecturer.leadership_updated', $lecturer, null, [
+                    'position' => $position,
+                    'valid_from' => $from,
+                    'valid_to' => $to,
+                ]);
+            } elseif ($hasLeadershipInput) {
+                $changed = $terminateTerms(null, array_key_exists('is_leader', $data));
                 $lecturer->unsetRelation('leadershipTerms');
+
+                if ($changed) {
+                    $this->audit->log('lecturer.leadership_ended', $lecturer, null, ['ended_on' => $today]);
+                }
             }
 
             $period = Period::query()->active()->first();
@@ -191,11 +227,18 @@ class LecturerService
                     continue;
                 }
 
+                if ($action === 'remove_leadership') {
+                    $this->endAllLeadershipTerms($lecturer, 'lecturer.batch_remove_leadership');
+
+                    continue;
+                }
+
                 $before = $lecturer->only(['profile_status', 'homebase']);
                 $lecturer->forceFill(match ($action) {
                     'verify' => ['profile_status' => LecturerProfileStatus::Verified],
                     'unverify' => ['profile_status' => LecturerProfileStatus::Unverified],
-                    'homebase_jtik' => ['homebase' => LecturerHomebase::Jtik],
+                    'homebase_ptik' => ['homebase' => LecturerHomebase::Ptik],
+                    'homebase_tekom' => ['homebase' => LecturerHomebase::Tekom],
                     'homebase_external' => ['homebase' => LecturerHomebase::External],
                 })->save();
                 $after = $lecturer->only(['profile_status', 'homebase']);
@@ -204,6 +247,35 @@ class LecturerService
 
             return $lecturers->count();
         });
+    }
+
+    /**
+     * Akhiri/cabut status pimpinan aktif & terjadwal milik seorang dosen.
+     */
+    public function removeLeadership(Lecturer $lecturer): bool
+    {
+        return DB::transaction(fn (): bool => $this->endAllLeadershipTerms($lecturer, 'lecturer.leadership_ended'));
+    }
+
+    private function endAllLeadershipTerms(Lecturer $lecturer, string $auditAction): bool
+    {
+        $today = now()->toDateString();
+        $yesterday = now()->subDay()->toDateString();
+
+        $activeOrFuture = fn () => $lecturer->leadershipTerms()
+            ->where(fn ($query) => $query->whereNull('valid_to')->orWhereDate('valid_to', '>=', $today));
+
+        $ended = (clone $activeOrFuture())->whereDate('valid_from', '<', $today)->update(['valid_to' => $yesterday]);
+        $deleted = (clone $activeOrFuture())->whereDate('valid_from', '>=', $today)->delete();
+        $lecturer->unsetRelation('leadershipTerms');
+
+        if (($ended + $deleted) > 0) {
+            $this->audit->log($auditAction, $lecturer, null, ['ended_on' => $today, 'ended_count' => $ended, 'deleted_count' => $deleted]);
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -475,8 +547,9 @@ class LecturerService
                 $nidn = $value('nidn');
                 $homebaseText = Str::lower((string) $value('homebase'));
                 $homebase = match (true) {
-                    Str::contains($homebaseText, 'luar') => LecturerHomebase::External,
-                    Str::contains($homebaseText, 'jtik') => LecturerHomebase::Jtik,
+                    Str::contains($homebaseText, ['luar', 'eksternal', 'external']) => LecturerHomebase::External,
+                    Str::contains($homebaseText, ['tekom', 'teknik komputer']) => LecturerHomebase::Tekom,
+                    Str::contains($homebaseText, ['ptik', 'pendidikan teknik informatika']) => LecturerHomebase::Ptik,
                     default => null,
                 };
                 $position = $value('functional_position');

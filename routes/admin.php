@@ -125,6 +125,7 @@ Route::post('/dosen', [LecturerController::class, 'store'])->name('lecturers.sto
 Route::post('/dosen/batch', [LecturerController::class, 'batchUpdate'])->name('lecturers.batch');
 Route::put('/dosen/massal', [LecturerController::class, 'bulkUpdate'])->name('lecturers.bulk-update');
 Route::put('/dosen/{lecturer}', [LecturerController::class, 'update'])->name('lecturers.update');
+Route::delete('/dosen/{lecturer}/pimpinan', [LecturerController::class, 'removeLeadership'])->name('lecturers.leadership.destroy');
 Route::post('/dosen/impor', [LecturerController::class, 'import'])->name('lecturers.import');
 
 Route::get('/pembagian-mengajar', [TeachingAssignmentController::class, 'index'])->name('teaching.index');

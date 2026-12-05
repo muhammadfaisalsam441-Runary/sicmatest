@@ -78,14 +78,14 @@ class TeachingLoadService
     }
 
     /**
-     * Fase untuk satu pengampu dengan nol, satu, atau dua mitra.
+     * Fase untuk satu pengampu dengan maksimal satu mitra (maks. 2 dosen).
      *
      * @param  Collection<int, TeachingAssignment>  $team
      * @return array<int, SessionPhase>
      */
     public function meetingPhases(Collection $team): array
     {
-        if ($team->count() > 3
+        if ($team->count() > 2
             || $team->where('role', TeachingRole::Lead)->count() !== 1
             || $team->pluck('lecturer_id')->unique()->count() !== $team->count()
         ) {

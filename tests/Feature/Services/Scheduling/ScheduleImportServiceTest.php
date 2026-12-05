@@ -79,9 +79,12 @@ test('pengampu dan dua mitra menjadi beberapa pengajar, nama asing menjadi dosen
         ['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'AE 107', 'Rina Kartika; Bpk. Arman; Ibu Nurul H.', 'sebelum UTS'],
     ]), $this->period, $this->admin);
 
+    $row = $import->rows()->sole();
     $session = app(ScheduleImportService::class)->commit($import, $this->admin)->sessions()->with('lecturers')->sole();
 
-    expect($session->lecturers)->toHaveCount(3)
+    expect($row->status)->toBe(ImportRowStatus::Warning)
+        ->and(collect($row->issues)->pluck('message')->implode(' '))->toContain('Terdeteksi lebih dari 1 dosen mitra')
+        ->and($session->lecturers)->toHaveCount(3)
         ->and($session->lecturers->firstWhere('name', 'Rina Kartika')->pivot->role)->toBe('lead')
         ->and($session->lecturers->where('pivot.role', 'partner'))->toHaveCount(2)
         ->and($session->phase->value)->toBe('before_uts')

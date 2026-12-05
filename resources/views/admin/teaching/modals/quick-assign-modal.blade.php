@@ -26,10 +26,14 @@
                 <div class="mb-2 flex items-center justify-between gap-2">
                     <span class="text-xs font-semibold text-ink">Tim Pengajar Saat Ini</span>
                     <button type="button"
+                            x-show="!activeOffering.team || activeOffering.team.length < 2"
                             @click="switchToCreate('partner')"
                             class="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary-soft px-2 py-1 text-[11px] font-semibold text-primary transition hover:bg-primary hover:text-white">
                         <span>+ Tambah Anggota Baru</span>
                     </button>
+                    <span x-show="activeOffering.team && activeOffering.team.length >= 2" x-cloak class="text-[11px] font-medium text-muted">
+                        Tim lengkap (maks. 2 dosen)
+                    </span>
                 </div>
                 <div class="flex flex-col gap-1.5">
                     <template x-for="member in activeOffering.team" :key="member.id">
@@ -119,77 +123,89 @@
                 </x-alert>
             @endif
 
-            <div x-show="(activeOffering.team || []).some((m) => Number(m.id) === Number(editingAssignmentId) && m.is_locked)"
+            <div x-show="!editingAssignmentId && activeOffering.team && activeOffering.team.length >= 2"
                  x-cloak
-                 class="rounded-lg border border-warning/40 bg-warning-soft/50 px-3 py-2 text-xs text-warning-ink">
-                Penugasan ini sedang terkunci. Buka kunci pada daftar tim di atas untuk mengubahnya, atau klik <strong>+ Tambah Anggota Baru</strong> untuk menambah dosen pendamping.
+                 class="rounded-lg border border-border bg-page px-3 py-2 text-xs text-muted">
+                Tim pengajar kelas ini sudah terdiri dari maksimal 2 dosen (1 Pengampu + 1 Mitra). Klik <strong class="text-ink">Edit</strong> atau <strong class="text-ink">Hapus</strong> pada salah satu anggota di atas untuk mengubah tim.
             </div>
 
-            <div>
-                <div class="mb-1.5 flex items-center justify-between">
-                    <label for="quick-lecturer-id" class="text-xs font-semibold text-ink">
-                        <span x-text="editingAssignmentId ? 'Ganti / Pilih Dosen Pengajar' : 'Pilih Dosen Pengajar Baru'"></span>
-                        <span class="text-danger">*</span>
-                    </label>
-                    <span class="text-[11px] text-muted" x-show="quickLecturers.length > 0" x-text="`${quickLecturers.length} dosen rekomendasi MK ini`"></span>
+            <fieldset x-show="editingAssignmentId || !activeOffering.team || activeOffering.team.length < 2"
+                      :disabled="!editingAssignmentId && activeOffering.team && activeOffering.team.length >= 2"
+                      class="flex flex-col gap-4">
+                <div x-show="(activeOffering.team || []).some((m) => Number(m.id) === Number(editingAssignmentId) && m.is_locked)"
+                     x-cloak
+                     class="rounded-lg border border-warning/40 bg-warning-soft/50 px-3 py-2 text-xs text-warning-ink">
+                    Penugasan ini sedang terkunci. Buka kunci pada daftar tim di atas untuk mengubahnya.
                 </div>
 
-                <div class="relative mb-2">
-                    <input id="quick-lecturer-search"
-                           type="text"
-                           x-model="quickSearch"
-                           aria-label="Filter daftar dosen pengajar"
-                           placeholder="Ketik nama dosen untuk memfilter daftar pilihan di bawah..."
-                           class="w-full rounded-control border border-border bg-page px-3 py-1.5 text-xs text-ink focus:border-primary focus:bg-surface focus:outline-none">
-                </div>
-
-                <select id="quick-lecturer-id" name="lecturer_id" x-model="quickLecturerId" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                    <option value="">-- Pilih Dosen Pengajar --</option>
-                    <template x-if="quickLecturers.length > 0">
-                        <optgroup label="Dosen Pengampu Mata Kuliah Ini (Rekomendasi)">
-                            <template x-for="lecturer in quickLecturers" :key="'rec-' + lecturer.id">
-                                <option :value="String(lecturer.id)"
-                                        :selected="String(lecturer.id) === String(quickLecturerId)"
-                                        x-text="`${lecturer.name} — ${lecturer.sks_info}${lecturer.verified ? '' : ' • Perlu verifikasi'}`"></option>
-                            </template>
-                        </optgroup>
-                    </template>
-                    <template x-if="otherLecturers.length > 0">
-                        <optgroup label="Semua Dosen Aktif Lainnya">
-                            <template x-for="lecturer in otherLecturers" :key="'all-' + lecturer.id">
-                                <option :value="String(lecturer.id)"
-                                        :selected="String(lecturer.id) === String(quickLecturerId)"
-                                        x-text="`${lecturer.name} — ${lecturer.sks_info}${lecturer.verified ? '' : ' • Perlu verifikasi'}`"></option>
-                            </template>
-                        </optgroup>
-                    </template>
-                </select>
-                <p class="mt-1 text-[11px] text-muted">
-                    Dosen rekomendasi diurutkan di bagian atas berdasarkan riwayat mengajar & bidang keahlian mata kuliah ini.
-                </p>
-            </div>
-
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                    <label for="quick-role" class="mb-1 block text-xs font-medium text-muted">Peran Dosen</label>
-                    <select id="quick-role" name="role" x-model="activeOffering.role" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                        <option value="lead">Pengampu (Utama)</option>
-                        <option value="partner">Mitra (Pendamping)</option>
+                    <div class="mb-1.5 flex items-center justify-between">
+                        <label for="quick-lecturer-id" class="text-xs font-semibold text-ink">
+                            <span x-text="editingAssignmentId ? 'Ganti / Pilih Dosen Pengajar' : 'Pilih Dosen Pengajar Baru'"></span>
+                            <span class="text-danger">*</span>
+                        </label>
+                        <span class="text-[11px] text-muted" x-show="quickLecturers.length > 0" x-text="`${quickLecturers.length} dosen rekomendasi MK ini`"></span>
+                    </div>
+
+                    <div class="relative mb-2">
+                        <input id="quick-lecturer-search"
+                               type="text"
+                               x-model="quickSearch"
+                               aria-label="Filter daftar dosen pengajar"
+                               placeholder="Ketik nama dosen untuk memfilter daftar pilihan di bawah..."
+                               class="w-full rounded-control border border-border bg-page px-3 py-1.5 text-xs text-ink focus:border-primary focus:bg-surface focus:outline-none">
+                    </div>
+
+                    <select id="quick-lecturer-id" name="lecturer_id" x-model="quickLecturerId" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                        <option value="">-- Pilih Dosen Pengajar --</option>
+                        <template x-if="quickLecturers.length > 0">
+                            <optgroup label="Dosen Pengampu Mata Kuliah Ini (Rekomendasi)">
+                                <template x-for="lecturer in quickLecturers" :key="'rec-' + lecturer.id">
+                                    <option :value="String(lecturer.id)"
+                                            :selected="String(lecturer.id) === String(quickLecturerId)"
+                                            x-text="`${lecturer.name} — ${lecturer.sks_info}${lecturer.verified ? '' : ' • Perlu verifikasi'}`"></option>
+                                </template>
+                            </optgroup>
+                        </template>
+                        <template x-if="otherLecturers.length > 0">
+                            <optgroup label="Semua Dosen Aktif Lainnya">
+                                <template x-for="lecturer in otherLecturers" :key="'all-' + lecturer.id">
+                                    <option :value="String(lecturer.id)"
+                                            :selected="String(lecturer.id) === String(quickLecturerId)"
+                                            x-text="`${lecturer.name} — ${lecturer.sks_info}${lecturer.verified ? '' : ' • Perlu verifikasi'}`"></option>
+                                </template>
+                            </optgroup>
+                        </template>
                     </select>
+                    <p class="mt-1 text-[11px] text-muted">
+                        Dosen rekomendasi diurutkan di bagian atas berdasarkan riwayat mengajar & bidang keahlian mata kuliah ini.
+                    </p>
                 </div>
-                <div>
-                    <label for="quick-phase" class="mb-1 block text-xs font-medium text-muted">Periode Mengajar</label>
-                    <select id="quick-phase" name="phase" x-model="quickPhase" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                        <option value="full">Satu semester penuh (1–14)</option>
-                        <option value="before_uts">Pertemuan 1–7 (sampai UTS)</option>
-                        <option value="after_uts">Pertemuan 8–14 (sampai UAS)</option>
-                    </select>
+
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                        <label for="quick-role" class="mb-1 block text-xs font-medium text-muted">Peran Dosen</label>
+                        <select id="quick-role" name="role" x-model="activeOffering.role" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="lead">Pengampu (Utama)</option>
+                            <option value="partner">Mitra (Pendamping)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="quick-phase" class="mb-1 block text-xs font-medium text-muted">Periode Mengajar</label>
+                        <select id="quick-phase" name="phase" x-model="quickPhase" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="full">Satu semester penuh (1–14)</option>
+                            <option value="before_uts">Pertemuan 1–7 (sampai UTS)</option>
+                            <option value="after_uts">Pertemuan 8–14 (sampai UAS)</option>
+                        </select>
+                    </div>
                 </div>
-            </div>
+            </fieldset>
 
             <div class="mt-2 flex items-center justify-end gap-2 border-t border-border pt-4">
                 <x-button variant="secondary" type="button" @click="quickModalOpen = false">Batal</x-button>
-                <x-button variant="primary" type="submit" icon="check" x-bind:disabled="(activeOffering.team || []).some((m) => Number(m.id) === Number(editingAssignmentId) && m.is_locked)">
+                <x-button variant="primary" type="submit" icon="check"
+                          x-show="editingAssignmentId || !activeOffering.team || activeOffering.team.length < 2"
+                          x-bind:disabled="(activeOffering.team || []).some((m) => Number(m.id) === Number(editingAssignmentId) && m.is_locked)">
                     <span x-text="editingAssignmentId ? 'Simpan Perubahan' : 'Simpan Penugasan'"></span>
                 </x-button>
             </div>

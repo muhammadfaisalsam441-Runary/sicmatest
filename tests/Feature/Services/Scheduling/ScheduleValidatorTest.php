@@ -113,6 +113,16 @@ test('kapasitas kurang hanya peringatan selama kebijakan belum ditetapkan', func
         ->and($issues->first()->severity)->toBe(IssueSeverity::Warning);
 });
 
+test('sesi dengan lebih dari dua dosen memunculkan peringatan TEAM_EXCEEDS_LIMIT', function () {
+    $lecturers = Lecturer::factory()->count(3)->create();
+    draftSession($this->draft, [], [], $lecturers->all());
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft);
+
+    expect($issues->pluck('code')->all())->toBe(['TEAM_EXCEEDS_LIMIT'])
+        ->and($issues->first()->severity)->toBe(IssueSeverity::Warning);
+});
+
 test('beban melebihi maksimum hanya diperiksa bila maksimum sudah ditetapkan', function () {
     $lecturer = Lecturer::factory()->create();
     $offering = CourseOffering::factory()->for($this->period)->create();

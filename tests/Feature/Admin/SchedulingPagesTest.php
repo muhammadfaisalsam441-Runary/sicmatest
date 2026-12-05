@@ -804,7 +804,7 @@ test('pembagian pertemuan melewati tim tanpa pengampu dan menolak usulan yang be
 
     $plan = $this->actingAs($this->admin)->get($preview)->assertOk()->viewData('plan');
     expect($plan['rows'])->toHaveCount(1)
-        ->and(collect($plan['skipped'])->pluck('reason')->all())->toBe(['Tetapkan satu pengampu dan maksimal dua mitra dengan dosen yang berbeda.']);
+        ->and(collect($plan['skipped'])->pluck('reason')->all())->toBe(['Tetapkan satu pengampu dan maksimal satu mitra dengan dosen yang berbeda (gunakan Bagi Beban Otomatis untuk merampingkan).']);
 
     $lead->update(['is_locked' => true]);
     $this->from($preview)->post(route('admin.teaching.phases.apply'), ['fingerprint' => $plan['fingerprint']])
@@ -816,36 +816,73 @@ test('pembagian pertemuan melewati tim tanpa pengampu dan menolak usulan yang be
         ->toContain('Fase yang perlu diubah berada pada penugasan terkunci.');
 });
 
-test('pembagian ulang menangani pengampu tunggal dan tim dengan dua mitra', function () {
+test('pembagian fase menangani pengampu tunggal, satu mitra, dan melewati kelas dengan dua mitra', function () {
     $soloOffering = CourseOffering::factory()->for($this->period)->create();
     $soloOffering->course->update(['sks' => 3]);
     $solo = TeachingAssignment::factory()->for($soloOffering, 'courseOffering')->create(['phase' => 'before_uts']);
     $teamOffering = CourseOffering::factory()->for($this->period)->create();
     $teamOffering->course->update(['sks' => 2]);
     $lead = TeachingAssignment::factory()->for($teamOffering, 'courseOffering')->create();
-    $partners = TeachingAssignment::factory()->count(2)->for($teamOffering, 'courseOffering')->create(['role' => 'partner']);
+    $partner = TeachingAssignment::factory()->for($teamOffering, 'courseOffering')->create(['role' => 'partner']);
+    $excessOffering = CourseOffering::factory()->for($this->period)->create();
+    TeachingAssignment::factory()->for($excessOffering, 'courseOffering')->create();
+    TeachingAssignment::factory()->count(2)->for($excessOffering, 'courseOffering')->create(['role' => 'partner']);
     $preview = route('admin.teaching.phases.preview');
 
     $plan = $this->actingAs($this->admin)->get($preview)->assertOk()
         ->assertSee(['3 SKS × 14 = 42 SKS', '2 SKS × 7 = 14 SKS'])
         ->viewData('plan');
-    expect($plan['rows'])->toHaveCount(2)->and($plan['skipped'])->toBeEmpty();
+    expect($plan['rows'])->toHaveCount(2)
+        ->and($plan['skipped'])->toHaveCount(1)
+        ->and($plan['skipped'][0]['reason'])->toContain('maksimal satu mitra');
 
     $this->from($preview)->post(route('admin.teaching.phases.apply'), ['fingerprint' => $plan['fingerprint']])
         ->assertRedirect(route('admin.teaching.index'))->assertSessionHasNoErrors();
 
     expect($solo->fresh()->phase->value)->toBe('full')
         ->and($lead->fresh()->phase->value)->toBe('before_uts')
-        ->and($partners->fresh()->pluck('phase.value')->all())->toBe(['after_uts', 'after_uts']);
+        ->and($partner->fresh()->phase->value)->toBe('after_uts');
 
     $loads = app(TeachingLoadService::class)->summary($this->period)->keyBy('lecturer.id');
     expect($loads[$solo->lecturer_id]['assigned'])->toBe(3.0)
         ->and($loads[$solo->lecturer_id]['meeting_sks'])->toBe(42)
-        ->and($loads[$lead->lecturer_id]['meeting_sks'])->toBe(14);
-    foreach ($partners as $partner) {
-        expect($loads[$partner->lecturer_id]['assigned'])->toBe(2.0)
-            ->and($loads[$partner->lecturer_id]['meeting_sks'])->toBe(14);
-    }
+        ->and($loads[$lead->lecturer_id]['meeting_sks'])->toBe(14)
+        ->and($loads[$partner->lecturer_id]['assigned'])->toBe(2.0)
+        ->and($loads[$partner->lecturer_id]['meeting_sks'])->toBe(14);
+});
+
+test('penugasan manual dan massal membatasi maksimal satu pengampu dan satu mitra per kelas', function () {
+    $offering = CourseOffering::factory()->for($this->period)->create();
+    $otherOffering = CourseOffering::factory()->for($this->period)->create();
+    $lead = Lecturer::factory()->create();
+    $partner1 = Lecturer::factory()->create();
+    $partner2 = Lecturer::factory()->create();
+
+    TeachingAssignment::factory()->for($offering, 'courseOffering')->for($lead)->create(['role' => 'lead']);
+    TeachingAssignment::factory()->for($offering, 'courseOffering')->for($partner1)->create(['role' => 'partner']);
+
+    $this->actingAs($this->admin)
+        ->post(route('admin.teaching.store'), [
+            'course_offering_id' => $offering->id,
+            'lecturer_id' => $partner2->id,
+            'role' => 'partner',
+            'phase' => 'after_uts',
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('error');
+
+    expect($offering->teachingAssignments()->where('role', 'partner')->count())->toBe(1);
+
+    // Penugasan massal melewati kelas yang sudah punya mitra namun tetap mengisi kelas kosong.
+    $this->post(route('admin.teaching.batch'), [
+        'offering_ids' => [$offering->id, $otherOffering->id],
+        'lecturer_id' => $partner2->id,
+        'role' => 'partner',
+        'phase' => 'after_uts',
+    ])->assertRedirect()->assertSessionHas('toast.type', 'success');
+
+    expect($offering->teachingAssignments()->where('role', 'partner')->pluck('lecturer_id')->all())->toBe([$partner1->id])
+        ->and($otherOffering->teachingAssignments()->where('role', 'partner')->pluck('lecturer_id')->all())->toBe([$partner2->id]);
 });
 
 test('penugasan tunggal dan massal mengambil SKS dari mata kuliah pada setiap kelas', function () {

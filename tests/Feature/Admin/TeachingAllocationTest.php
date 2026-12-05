@@ -183,6 +183,83 @@ class TeachingAllocationTest extends TestCase
         $this->assertSame([], $plan['moves']);
     }
 
+    public function test_trims_excess_partner_to_enforce_max_two_lecturers_by_load_priority(): void
+    {
+        $course = Course::factory()->create(['sks' => 3]);
+        $extraCourse = Course::factory()->create(['sks' => 6]);
+        $lead = $this->lecturer('Pengampu Utama', 3, 6);
+        $heavyPartner = $this->lecturer('Mitra Beban Tinggi', 6, 6);
+        $lightPartner = $this->lecturer('Mitra Kekurangan Beban', 6, 9);
+
+        // Mitra Beban Tinggi sudah punya 6 SKS + 3 SKS = 9 SKS (melebihi max 6); Mitra Kekurangan hanya 3 SKS (di bawah target 6).
+        $this->assignment($extraCourse, $heavyPartner);
+
+        $offering = CourseOffering::factory()->for($this->period)->for($course)->create();
+        TeachingAssignment::factory()->for($offering, 'courseOffering')->for($lead)->create(['role' => 'lead']);
+        $keep = TeachingAssignment::factory()->for($offering, 'courseOffering')->for($lightPartner)->create(['role' => 'partner']);
+        $drop = TeachingAssignment::factory()->for($offering, 'courseOffering')->for($heavyPartner)->create(['role' => 'partner']);
+
+        $official = ScheduleVersion::factory()->official()->for($this->period)->create();
+        $session = ScheduleSession::factory()->for($official, 'version')->create(['course_offering_id' => $offering->id]);
+        $session->lecturers()->attach([
+            $lead->id => ['role' => 'lead'],
+            $lightPartner->id => ['role' => 'partner'],
+            $heavyPartner->id => ['role' => 'partner'],
+        ]);
+        $session->participants()->attach($offering->class_group_id);
+
+        $plan = $this->actingAs($this->admin)->get(route('admin.teaching.allocation.preview'))
+            ->assertOk()
+            ->assertSee(['Usulan perampingan tim (maks. 1 Pengampu + 1 Mitra)', 'Mitra Beban Tinggi'])
+            ->viewData('plan');
+
+        $this->assertCount(1, $plan['trims']);
+        $this->assertSame($heavyPartner->id, $plan['trims'][0]['lecturer_id']);
+
+        $this->post(route('admin.teaching.allocation.apply'), ['fingerprint' => $plan['fingerprint']])
+            ->assertRedirect(route('admin.teaching.index'))
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull($drop->fresh());
+        $this->assertNotNull($keep->fresh());
+        $this->assertDatabaseHas('audit_logs', ['action' => 'teaching_assignment.trimmed', 'auditable_id' => $drop->id]);
+
+        $draft = ScheduleVersion::query()->findOrFail(session('allocation_draft'));
+        $this->assertSame(
+            [$lead->id, $lightPartner->id],
+            $draft->sessions()->sole()->lecturers()->orderBy('lecturers.id')->pluck('lecturers.id')->sort()->values()->all(),
+        );
+    }
+
+    public function test_trim_respects_locked_partner_and_excluded_course_tie_breaker(): void
+    {
+        $course = Course::factory()->create(['sks' => 3]);
+        $lead = $this->lecturer('Pengampu', 3, 6);
+        $excludedPartner = $this->lecturer('Mitra Dikecualikan', 3, 6);
+        $regularPartner = $this->lecturer('Mitra Biasa', 3, 6);
+        $excludedPartner->expertises()->create(['course_id' => $course->id, 'field' => LecturerExpertise::ADMIN_EXCLUDED]);
+
+        $offering1 = CourseOffering::factory()->for($this->period)->for($course)->create();
+        TeachingAssignment::factory()->for($offering1, 'courseOffering')->for($lead)->create(['role' => 'lead']);
+        $keepExcludedTie = TeachingAssignment::factory()->for($offering1, 'courseOffering')->for($regularPartner)->create(['role' => 'partner']);
+        $dropExcludedTie = TeachingAssignment::factory()->for($offering1, 'courseOffering')->for($excludedPartner)->create(['role' => 'partner']);
+
+        // Penawaran kedua: kedua mitra terkunci sehingga dilewati dengan peringatan.
+        $offering2 = CourseOffering::factory()->for($this->period)->for($course)->create();
+        TeachingAssignment::factory()->for($offering2, 'courseOffering')->for($lead)->create(['role' => 'lead']);
+        TeachingAssignment::factory()->for($offering2, 'courseOffering')->for($regularPartner)->create(['role' => 'partner', 'is_locked' => true]);
+        TeachingAssignment::factory()->for($offering2, 'courseOffering')->for($excludedPartner)->create(['role' => 'partner', 'is_locked' => true]);
+
+        $plan = $this->actingAs($this->admin)->get(route('admin.teaching.allocation.preview'))
+            ->assertOk()
+            ->viewData('plan');
+
+        $this->assertCount(1, $plan['trims']);
+        $this->assertSame([$dropExcludedTie->id], $plan['trims'][0]['assignment_ids']);
+        $this->assertNotNull($keepExcludedTie->fresh());
+        $this->assertStringContainsString('semuanya terkunci', implode(' ', $plan['warnings']));
+    }
+
     public function test_keti_cannot_preview_or_apply_allocation(): void
     {
         $this->actingAs(User::factory()->approvedKeti()->create())

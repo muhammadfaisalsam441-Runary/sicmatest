@@ -37,7 +37,7 @@ class TeachingPhasePlanner
             $label = ($offering->course?->name ?? 'Mata kuliah #'.$offering->course_id).' · '.$offering->classGroup?->name;
 
             if ($phases === []) {
-                $skipped[] = ['label' => $label, 'reason' => 'Tetapkan satu pengampu dan maksimal dua mitra dengan dosen yang berbeda.'];
+                $skipped[] = ['label' => $label, 'reason' => 'Tetapkan satu pengampu dan maksimal satu mitra dengan dosen yang berbeda (gunakan Bagi Beban Otomatis untuk merampingkan).'];
 
                 continue;
             }

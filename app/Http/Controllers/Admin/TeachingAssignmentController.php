@@ -240,10 +240,18 @@ class TeachingAssignmentController extends Controller
     {
         $validated = $request->validate(['fingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/']]);
         $result = $allocator->apply($validated['fingerprint']);
+        $trimmed = $result['trimmed'] ?? 0;
+        $moved = $result['count'];
+
+        $title = match (true) {
+            $trimmed > 0 && $moved > 0 => "{$trimmed} mitra berlebih dirampingkan dan {$moved} penugasan dipindah.",
+            $trimmed > 0 => "{$trimmed} mitra berlebih dirampingkan agar maksimal 2 dosen per kelas.",
+            default => "{$moved} penugasan kelas berhasil dibagi ulang.",
+        };
 
         return to_route('admin.teaching.index')
             ->with('allocation_draft', $result['draft_id'])
-            ->with('toast', ['type' => 'success', 'title' => "{$result['count']} penugasan kelas berhasil dibagi ulang."]);
+            ->with('toast', ['type' => 'success', 'title' => $title]);
     }
 
     public function previewPhases(TeachingPhasePlanner $planner): View
@@ -298,6 +306,18 @@ class TeachingAssignmentController extends Controller
             }
         }
 
+        if ($validated['role'] === TeachingRole::Partner->value) {
+            $hasOtherPartner = TeachingAssignment::query()
+                ->where('course_offering_id', $validated['course_offering_id'])
+                ->where('role', TeachingRole::Partner)
+                ->where('lecturer_id', '!=', $validated['lecturer_id'])
+                ->exists();
+
+            if ($hasOtherPartner) {
+                return back()->with('error', 'Satu kelas maksimal memiliki 1 dosen pengampu dan 1 dosen mitra. Edit atau hapus mitra yang ada terlebih dahulu.');
+            }
+        }
+
         $assignment = TeachingAssignment::create($validated);
         $this->audit->log('teaching_assignment.created', $assignment, null, $validated);
 
@@ -332,6 +352,19 @@ class TeachingAssignmentController extends Controller
             'lecturer_id.unique' => 'Dosen ini sudah ada di tim pengajar untuk periode tersebut.',
         ]);
 
+        if ($validated['role'] === TeachingRole::Partner->value) {
+            $hasOtherPartner = TeachingAssignment::query()
+                ->where('course_offering_id', $assignment->course_offering_id)
+                ->where('role', TeachingRole::Partner)
+                ->where('lecturer_id', '!=', $validated['lecturer_id'])
+                ->where('id', '!=', $assignment->id)
+                ->exists();
+
+            if ($hasOtherPartner) {
+                return back()->with('error', 'Satu kelas maksimal memiliki 1 dosen mitra. Edit atau hapus mitra yang ada terlebih dahulu.');
+            }
+        }
+
         if ($validated['role'] === TeachingRole::Lead->value) {
             $otherLead = TeachingAssignment::query()
                 ->where('course_offering_id', $assignment->course_offering_id)
@@ -342,6 +375,17 @@ class TeachingAssignmentController extends Controller
             if ($otherLead) {
                 if ($otherLead->is_locked) {
                     return back()->with('error', 'Pengampu utama saat ini sedang terkunci.');
+                }
+
+                $hasExistingPartner = TeachingAssignment::query()
+                    ->where('course_offering_id', $assignment->course_offering_id)
+                    ->where('role', TeachingRole::Partner)
+                    ->where('id', '!=', $assignment->id)
+                    ->where('lecturer_id', '!=', $otherLead->lecturer_id)
+                    ->exists();
+
+                if ($hasExistingPartner) {
+                    return back()->with('error', 'Kelas ini sudah memiliki dosen mitra lain. Hapus atau ganti mitra tersebut sebelum menukar peran pengampu.');
                 }
 
                 $otherLead->update(['role' => TeachingRole::Partner]);
@@ -373,6 +417,7 @@ class TeachingAssignmentController extends Controller
 
         $lecturer = Lecturer::findOrFail($validated['lecturer_id']);
         $assignedCount = 0;
+        $skippedPartnerCount = 0;
 
         foreach ($validated['offering_ids'] as $offeringId) {
             if ($validated['role'] === TeachingRole::Lead->value) {
@@ -407,6 +452,20 @@ class TeachingAssignmentController extends Controller
                 }
             }
 
+            if ($validated['role'] === TeachingRole::Partner->value) {
+                $hasOtherPartner = TeachingAssignment::query()
+                    ->where('course_offering_id', $offeringId)
+                    ->where('role', TeachingRole::Partner)
+                    ->where('lecturer_id', '!=', $validated['lecturer_id'])
+                    ->exists();
+
+                if ($hasOtherPartner) {
+                    $skippedPartnerCount++;
+
+                    continue;
+                }
+            }
+
             $exists = TeachingAssignment::query()
                 ->where('course_offering_id', $offeringId)
                 ->where('lecturer_id', $validated['lecturer_id'])
@@ -432,16 +491,21 @@ class TeachingAssignmentController extends Controller
         }
 
         if ($assignedCount === 0) {
+            $message = $skippedPartnerCount > 0
+                ? "{$skippedPartnerCount} kelas dilewati karena sudah memiliki 1 dosen mitra (maksimal 1 pengampu dan 1 mitra)."
+                : 'Semua kelas terpilih sudah memiliki penugasan yang sama, bentrok fase, atau pengampunya terkunci.';
+
             return back()->with('toast', [
                 'type' => 'warning',
                 'title' => 'Tidak ada kelas yang diperbarui',
-                'message' => 'Semua kelas terpilih sudah memiliki penugasan yang sama, bentrok fase, atau pengampunya terkunci.',
+                'message' => $message,
             ]);
         }
 
         return back()->with('toast', [
             'type' => 'success',
             'title' => "{$assignedCount} kelas berhasil ditugaskan ke {$lecturer->name}",
+            ...($skippedPartnerCount > 0 ? ['message' => "{$skippedPartnerCount} kelas dilewati karena sudah memiliki 1 dosen mitra."] : []),
         ]);
     }
 

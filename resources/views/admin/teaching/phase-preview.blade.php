@@ -30,7 +30,7 @@
                 <li>Pengampu tunggal menangani seluruh pertemuan 1–14.</li>
                 <li>Jika ada mitra, pengampu menangani pertemuan 1–7, dengan UTS pada pertemuan ke-7.</li>
                 <li>Mitra menangani pertemuan 8–14, dengan UAS pada pertemuan ke-14.</li>
-                <li>Jika ada dua mitra, keduanya mengajar pada pertemuan 8–14.</li>
+                <li>Setiap kelas maksimal memiliki 1 pengampu (pertemuan 1–7) dan 1 mitra (pertemuan 8–14).</li>
                 <li>Setiap pertemuan memakai SKS penuh sesuai mata kuliah.</li>
             </ul>
         </x-card>

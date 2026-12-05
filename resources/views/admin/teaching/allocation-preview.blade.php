@@ -22,8 +22,20 @@
             ['label' => 'Atur Fase Pertemuan (UTS/UAS)', 'href' => route('admin.teaching.phases.preview'), 'active' => false],
         ]" />
 
+        @php
+            $trimCount = count($plan['trims'] ?? []);
+            $moveCount = count($plan['moves']);
+        @endphp
         <x-card>
-            <h2 class="font-semibold text-ink">{{ count($plan['moves']) }} penugasan kelas diusulkan pindah dosen</h2>
+            <h2 class="font-semibold text-ink">
+                @if ($trimCount > 0 && $moveCount > 0)
+                    {{ $trimCount }} mitra berlebih diusulkan dirampingkan &amp; {{ $moveCount }} penugasan kelas diusulkan pindah dosen
+                @elseif ($trimCount > 0)
+                    {{ $trimCount }} mitra berlebih diusulkan dirampingkan agar maksimal 2 dosen per kelas
+                @else
+                    {{ $moveCount }} penugasan kelas diusulkan pindah dosen
+                @endif
+            </h2>
             <p class="mt-2 text-sm font-medium text-ink">Dosen melebihi maksimum {{ collect($plan['loads'])->filter(fn ($load) => $load['max'] !== null && $load['before'] > $load['max'])->count() }} saat ini, menjadi {{ collect($plan['loads'])->filter(fn ($load) => $load['max'] !== null && $load['after'] > $load['max'])->count() }} setelah usulan diterapkan.</p>
             @if ($plan['affected_sessions'] > 0)
                 <p class="mt-2 text-sm text-muted">Penerapan akan membuat draf jadwal baru dari v{{ $plan['base_version_no'] }} untuk memperbarui tim pada {{ $plan['affected_sessions'] }} sesi terkait. Tinjau bentrok jadwal pada draf tersebut sebelum menetapkannya.</p>
@@ -31,14 +43,14 @@
             @error('fingerprint')
                 <p class="mt-3 font-medium text-danger" role="alert">{{ $message }}</p>
             @enderror
-            @if ($plan['moves'] !== [])
+            @if ($trimCount > 0 || $moveCount > 0)
                 <form method="POST" action="{{ route('admin.teaching.allocation.apply') }}" class="mt-4">
                     @csrf
                     <input type="hidden" name="fingerprint" value="{{ $plan['fingerprint'] }}">
                     <x-button type="submit" icon="check">Terapkan Pembagian Beban</x-button>
                 </form>
             @else
-                <p class="mt-3 text-sm text-ink">Belum ditemukan pemindahan yang memperbaiki pembagian dengan kelayakan, batas SKS, dan kunci saat ini. Periksa daftar mata kuliah serta target dosen di Data Dosen.</p>
+                <p class="mt-3 text-sm text-ink">Belum ditemukan pemindahan maupun perampingan yang memperbaiki pembagian dengan kelayakan, batas SKS, dan kunci saat ini. Periksa daftar mata kuliah serta target dosen di Data Dosen.</p>
             @endif
         </x-card>
 
@@ -51,6 +63,29 @@
                     @endforeach
                 </ul>
                 <x-button variant="ghost" :href="route('admin.lecturers.index')">Buka Data Dosen</x-button>
+            </x-card>
+        @endif
+
+        @if ($trimCount > 0)
+            <x-card>
+                <h2 class="mb-3 font-semibold text-ink">Usulan perampingan tim (maks. 1 Pengampu + 1 Mitra)</h2>
+                <x-table-scroll>
+                    <table class="w-full text-left text-sm">
+                        <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
+                            <tr><th scope="col" class="px-3 py-2">Mata kuliah dan kelas</th><th scope="col" class="px-3 py-2">SKS</th><th scope="col" class="px-3 py-2">Mitra dilepas</th><th scope="col" class="px-3 py-2">Alasan pemilihan</th></tr>
+                        </thead>
+                        <tbody class="divide-y divide-border">
+                            @foreach ($plan['trims'] as $trim)
+                                <tr>
+                                    <td class="px-3 py-3">{{ $trim['label'] }}</td>
+                                    <td class="px-3 py-3">{{ $trim['sks'] }}</td>
+                                    <td class="px-3 py-3 font-semibold text-danger">{{ $trim['lecturer_name'] }}</td>
+                                    <td class="px-3 py-3 text-muted">{{ $trim['reason'] }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </x-table-scroll>
             </x-card>
         @endif
 

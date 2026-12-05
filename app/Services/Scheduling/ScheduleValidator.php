@@ -60,6 +60,7 @@ class ScheduleValidator
             ->merge($this->availability($version))
             ->merge($this->capacity($version->sessions))
             ->merge($this->unverifiedLecturers($version->sessions))
+            ->merge($this->teamSize($version->sessions))
             ->merge($this->lecturerLoad($version))
             ->merge($this->reservationConflicts($version));
 
@@ -400,6 +401,29 @@ class ScheduleValidator
                         $this->label($sessions[$occurrence['source_id']]).' bentrok dengan '.($block->source_type === RoomBlockSource::Closure ? 'penutupan ruang' : 'reservasi').' di '.$sessions[$occurrence['source_id']]->room->name.' pada '.Wita::date($block->start_at).' '.Wita::range($block->start_at, $block->end_at).'.',
                     ))
                     ->all();
+            })
+            ->values();
+    }
+
+    /**
+     * Peringatkan bila satu sesi memiliki lebih dari 2 dosen (1 pengampu + 1 mitra).
+     *
+     * @param  Collection<int, ScheduleSession>  $sessions
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function teamSize(Collection $sessions): Collection
+    {
+        return $sessions
+            ->filter(fn (ScheduleSession $session): bool => $session->lecturers->count() > 2)
+            ->map(function (ScheduleSession $session): array {
+                $count = $session->lecturers->count();
+
+                return $this->finding(
+                    'TEAM_EXCEEDS_LIMIT',
+                    IssueSeverity::Warning,
+                    [$session->id],
+                    "{$this->label($session)} memiliki {$count} dosen (maksimal 1 pengampu dan 1 mitra). Rapikan di Pembagian SKS atau jalankan Bagi Beban Otomatis.",
+                );
             })
             ->values();
     }

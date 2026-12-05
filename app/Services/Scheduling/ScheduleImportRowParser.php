@@ -193,8 +193,10 @@ class ScheduleImportRowParser
 
         if ($names->isEmpty()) {
             $issues[] = ['level' => 'warning', 'message' => 'Dosen belum diisi.'];
-        } elseif ($names->count() > 1) {
-            $issues[] = ['level' => 'info', 'message' => 'Satu pengampu dan '.($names->count() - 1).' mitra.'];
+        } elseif ($names->count() > 2) {
+            $issues[] = ['level' => 'warning', 'message' => 'Terdeteksi lebih dari 1 dosen mitra. Jalankan Bagi Beban Otomatis atau rapikan di Pembagian SKS agar maksimal 1 Pengampu + 1 Mitra.'];
+        } elseif ($names->count() === 2) {
+            $issues[] = ['level' => 'info', 'message' => 'Satu pengampu dan 1 mitra.'];
         }
 
         $phaseText = Str::lower($raw['phase'] ?? '');

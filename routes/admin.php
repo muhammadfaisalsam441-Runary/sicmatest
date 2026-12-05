@@ -99,10 +99,15 @@ Route::post('/draf/{version}/tetapkan', [DraftController::class, 'publish'])->ca
 Route::get('/draf/{version}/berhasil', [DraftController::class, 'published'])->name('drafts.published');
 
 Route::get('/akademik', [AcademicController::class, 'index'])->name('academic.index');
+Route::get('/akademik/semester/ekspor', [AcademicController::class, 'exportCalendar'])->name('academic.calendar.export');
+Route::get('/akademik/semester/template', [AcademicController::class, 'downloadCalendarTemplate'])->name('academic.calendar.template');
+Route::post('/akademik/semester/impor', [AcademicController::class, 'importCalendar'])->name('academic.calendar.import');
 Route::post('/akademik/semester', [AcademicController::class, 'storePeriod'])->name('academic.periods.store');
 Route::post('/akademik/semester/{period}/aktifkan', [AcademicController::class, 'activatePeriod'])->name('academic.periods.activate');
 Route::put('/akademik/semester/{period}', [AcademicController::class, 'updatePeriod'])->name('academic.periods.update');
+Route::delete('/akademik/semester/{period}', [AcademicController::class, 'destroyPeriod'])->name('academic.periods.destroy');
 Route::post('/akademik/semester/{period}/libur', [AcademicController::class, 'storeException'])->name('academic.exceptions.store');
+Route::put('/akademik/libur/{exception}', [AcademicController::class, 'updateException'])->name('academic.exceptions.update');
 Route::delete('/akademik/libur/{exception}', [AcademicController::class, 'destroyException'])->name('academic.exceptions.destroy');
 Route::put('/akademik/semester/{period}/slot', [AcademicController::class, 'updateSlots'])->name('academic.slots.update');
 Route::post('/akademik/mata-kuliah', [AcademicController::class, 'storeCourse'])->name('academic.courses.store');

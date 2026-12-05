@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\CalendarExceptionRequest;
 use App\Http\Requests\Admin\ClassGroupRequest;
 use App\Http\Requests\Admin\CourseRequest;
+use App\Http\Requests\Admin\ImportCalendarRequest;
 use App\Http\Requests\Admin\OfferingRequest;
 use App\Http\Requests\Admin\PeriodRequest;
 use App\Http\Requests\Admin\StorePeriodRequest;
@@ -17,6 +18,8 @@ use App\Models\Academic\ClassGroup;
 use App\Models\Academic\Course;
 use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
+use App\Models\Scheduling\Import;
+use App\Services\Academic\AcademicCalendarSpreadsheetService;
 use App\Services\Academic\OfferingGeneratorService;
 use App\Services\Account\AuditLogger;
 use App\Services\Scheduling\ScheduleBlockBuilder;
@@ -28,6 +31,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Data Akademik: Semester & Kalender, Mata Kuliah, Kelas, Penawaran Kuliah, dan Aturan (slot jam).
@@ -47,8 +51,20 @@ class AcademicController extends Controller
         $period = Period::query()->active()->with(['calendarExceptions' => fn ($query) => $query->orderBy('date'), 'timeSlots' => fn ($query) => $query->orderBy('start_minute')])->first();
 
         $allPeriods = in_array($tab, ['semester', 'penawaran'], true)
-            ? Period::query()->orderByDesc('start_date')->orderByDesc('id')->get()
+            ? Period::query()
+                ->withCount(['courseOfferings', 'calendarExceptions', 'scheduleVersions'])
+                ->orderByDesc('start_date')
+                ->orderByDesc('id')
+                ->get()
             : collect();
+        $periodImportCounts = $tab === 'semester'
+            ? Import::query()
+                ->selectRaw('period_id, count(*) as cnt')
+                ->groupBy('period_id')
+                ->pluck('cnt', 'period_id')
+                ->map(fn ($count): int => (int) $count)
+                ->all()
+            : [];
         $sourcePeriods = $tab === 'penawaran' && $period
             ? Period::query()->whereKeyNot($period->id)->withCount('courseOfferings')->orderByDesc('start_date')->orderByDesc('id')->get()
             : collect();
@@ -119,6 +135,7 @@ class AcademicController extends Controller
             'tab' => $tab,
             'period' => $period,
             'allPeriods' => $allPeriods,
+            'periodImportCounts' => $periodImportCounts,
             'nextPeriodSuggestion' => $period?->nextTermSuggestion(),
             'sourcePeriods' => $sourcePeriods,
             'autoOfferingPreview' => $tab === 'penawaran' && $period ? $offeringGenerator->previewFromCurriculum($period) : null,
@@ -250,6 +267,87 @@ class AcademicController extends Controller
         return back()->with('toast', ['type' => 'success', 'title' => 'Kalender semester disimpan']);
     }
 
+    public function destroyPeriod(Period $period): RedirectResponse
+    {
+        if ($period->is_active) {
+            return back()->with('error', 'Semester yang sedang aktif tidak dapat dihapus. Aktifkan semester lain terlebih dahulu.');
+        }
+
+        if ($period->scheduleVersions()->exists() || Import::query()->where('period_id', $period->id)->exists()) {
+            return back()->with('error', "Semester {$period->name} sudah memiliki jadwal atau riwayat impor sehingga tidak dapat dihapus.");
+        }
+
+        $name = $period->name;
+        $snapshot = $period->only(['id', 'name', 'start_date', 'end_date']);
+
+        DB::transaction(function () use ($period): void {
+            $period->courseOfferings()->delete();
+            $period->delete();
+        });
+
+        $this->audit->log('period.deleted', $period, $snapshot);
+        AvailabilityCache::bust();
+
+        return to_route('admin.academic.index', ['tab' => 'semester'])->with('toast', [
+            'type' => 'success',
+            'title' => "Semester {$name} dihapus",
+        ]);
+    }
+
+    public function exportCalendar(Request $request, AcademicCalendarSpreadsheetService $spreadsheet): StreamedResponse
+    {
+        $target = $request->filled('period_id')
+            ? Period::query()->findOrFail((int) $request->query('period_id'))
+            : null;
+
+        return $spreadsheet->export($target);
+    }
+
+    public function downloadCalendarTemplate(AcademicCalendarSpreadsheetService $spreadsheet): StreamedResponse
+    {
+        return $spreadsheet->template(Period::query()->active()->first());
+    }
+
+    public function importCalendar(ImportCalendarRequest $request, AcademicCalendarSpreadsheetService $spreadsheet): RedirectResponse
+    {
+        $result = $spreadsheet->import($request->file('file'), Period::query()->active()->first());
+
+        $periodsChanged = $result['periods_created'] + $result['periods_updated'];
+        $exceptionsChanged = $result['exceptions_created'] + $result['exceptions_updated'];
+
+        $this->audit->log('calendar.imported', Period::query()->active()->first() ?? new Period, null, [
+            'periods_created' => $result['periods_created'],
+            'periods_updated' => $result['periods_updated'],
+            'exceptions_created' => $result['exceptions_created'],
+            'exceptions_updated' => $result['exceptions_updated'],
+            'skipped' => $result['skipped'],
+            'errors_count' => count($result['errors']),
+        ]);
+
+        if ($periodsChanged === 0 && $exceptionsChanged === 0) {
+            if ($result['errors'] !== []) {
+                return back()->with('error', $result['errors'][0]);
+            }
+
+            return back()->with('toast', [
+                'type' => 'warning',
+                'title' => 'Tidak ada perubahan kalender yang diimpor',
+                'message' => 'Pastikan berkas mengikuti templat dan memiliki baris baru atau berbeda.',
+            ]);
+        }
+
+        $summary = "{$periodsChanged} semester dan {$exceptionsChanged} hari libur berhasil diproses.";
+        if ($result['errors'] !== []) {
+            $summary .= ' ('.count($result['errors']).' baris dilewati: '.$result['errors'][0].')';
+        }
+
+        return to_route('admin.academic.index', ['tab' => 'semester'])->with('toast', [
+            'type' => 'success',
+            'title' => 'Impor kalender selesai',
+            'message' => $summary,
+        ]);
+    }
+
     public function storeException(CalendarExceptionRequest $request, Period $period): RedirectResponse
     {
         $dates = CarbonPeriod::create($request->validated('date'), $request->validated('until') ?? $request->validated('date'));
@@ -280,6 +378,45 @@ class AcademicController extends Controller
         }
 
         return back()->with('toast', ['type' => 'success', 'title' => "{$added} tanggal ditambahkan", 'message' => 'Jadwal resmi pada tanggal libur telah disinkronkan.']);
+    }
+
+    public function updateException(Request $request, CalendarException $exception): RedirectResponse
+    {
+        $validated = $request->validate([
+            'date' => [
+                'required',
+                'date',
+                Rule::unique('calendar_exceptions', 'date')
+                    ->where('period_id', $exception->period_id)
+                    ->ignore($exception->id),
+            ],
+            'type' => ['required', Rule::enum(CalendarExceptionType::class)],
+            'note' => ['nullable', 'string', 'max:120'],
+        ], [], [
+            'date' => 'tanggal',
+            'type' => 'jenis',
+            'note' => 'keterangan',
+        ]);
+
+        $before = $exception->only(['date', 'type', 'note']);
+        $exception->update([
+            'date' => $validated['date'],
+            'type' => CalendarExceptionType::from($validated['type']),
+            'note' => isset($validated['note']) && trim((string) $validated['note']) !== '' ? trim((string) $validated['note']) : null,
+        ]);
+
+        $period = $exception->period;
+        if ($period) {
+            $official = $period->scheduleVersions()->where('status', ScheduleVersionStatus::Official)->first();
+            if ($official) {
+                app(ScheduleBlockBuilder::class)->rebuild($official);
+            }
+        }
+
+        $this->audit->log('calendar_exception.updated', $exception, $before, $validated);
+        AvailabilityCache::bust();
+
+        return back()->with('toast', ['type' => 'success', 'title' => 'Hari libur diperbarui']);
     }
 
     public function destroyException(CalendarException $exception): RedirectResponse

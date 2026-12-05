@@ -18,7 +18,11 @@
         <x-page-header :title="AcademicController::TABS[$tab]" :subtitle="$period ? 'Periode akademik: '.$period->name : 'Periode akademik: belum ada semester aktif'">
             <x-slot:actions>
                 @if ($tab === 'semester')
-                    <x-button size="sm" icon="plus" x-data x-on:click="$dispatch('open-modal', 'period-new')">Buka semester baru</x-button>
+                    <div class="flex flex-wrap items-center gap-2" x-data>
+                        <x-button variant="secondary" size="sm" icon="download" :href="route('admin.academic.calendar.export')">Ekspor Excel</x-button>
+                        <x-button variant="secondary" size="sm" icon="upload" x-on:click="$dispatch('open-modal', 'calendar-import')">Impor Excel</x-button>
+                        <x-button size="sm" icon="plus" x-on:click="$dispatch('open-modal', 'period-new')">Buka semester baru</x-button>
+                    </div>
                 @elseif ($tab === 'kelas')
                     <div class="flex flex-wrap items-center gap-2" x-data>
                         <x-button variant="secondary" size="sm" icon="graduation-cap" x-on:click="$dispatch('open-modal', 'modal-graduate-cohort')">Luluskan & Arsipkan</x-button>

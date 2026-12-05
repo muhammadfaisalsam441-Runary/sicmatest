@@ -18,6 +18,9 @@ class PhpScheduleSolver
 
     private array $busy = [];
 
+    /** @var array<int, true> */
+    private array $repeatClasses = [];
+
     private float $deadline = 0;
 
     private float $nextCancellationCheck = 0;
@@ -51,7 +54,7 @@ class PhpScheduleSolver
     public function solve(array $input, ?Closure $shouldCancel = null, ?Closure $onProgress = null): array
     {
         $started = $this->clock();
-        $this->sessions = $this->domains = $this->placed = $this->busy = [];
+        $this->sessions = $this->domains = $this->placed = $this->busy = $this->repeatClasses = [];
         $this->nodes = 0;
         $this->cancelled = false;
         $this->nextCancellationCheck = 0;
@@ -62,6 +65,7 @@ class PhpScheduleSolver
         if (! $this->validator->validInput($input)) {
             return $this->result('MODEL_INVALID', $started, 'Data sesi, slot, hari, ruang, atau ketersediaan tidak valid.');
         }
+        $this->repeatClasses = array_fill_keys($input['repeat_classes'] ?? [], true);
         $this->deadline = $started + (float) ($input['time_limit'] ?? 15);
         $strategy = (string) ($input['strategy'] ?? 'preserve');
         $seed = (int) ($input['seed'] ?? 0);
@@ -130,7 +134,15 @@ class PhpScheduleSolver
                             $start,
                             $end,
                             $room['id'],
-                            $this->costCalculator->cost($session, $day, $start, $room['id'], $room['capacity'] ?? null, $strategy === 'fresh') + $shortage,
+                            $this->costCalculator->cost(
+                                $session,
+                                $day,
+                                $start,
+                                $room['id'],
+                                $room['capacity'] ?? null,
+                                $strategy === 'fresh',
+                                $room['type'] ?? null,
+                            ) + $shortage,
                         ];
                         if ($this->blockers($id, $candidate) === [] && ! $this->roomBlocked($session, $candidate, $input)) {
                             $options[] = $candidate;
@@ -319,9 +331,14 @@ class PhpScheduleSolver
         return false;
     }
 
-    /** @param array<string, mixed> $session @return list<string> */
-    public function resources(array $session, ?int $room): array
+    /**
+     * @param  array<string, mixed>  $session
+     * @param  list<int>|null  $repeatClassIds
+     * @return list<string>
+     */
+    public function resources(array $session, ?int $room, ?array $repeatClassIds = null): array
     {
+        $repeatSet = $repeatClassIds !== null ? array_fill_keys($repeatClassIds, true) : $this->repeatClasses;
         $worlds = match ($session['phase']) {
             'before_uts' => ['before'],
             'after_uts' => ['after'],
@@ -333,7 +350,9 @@ class PhpScheduleSolver
                 $keys[] = 'l:'.$id.':'.$world;
             }
             foreach ($session['classes'] as $id) {
-                $keys[] = 'c:'.$id.':'.$world;
+                if (! isset($repeatSet[$id])) {
+                    $keys[] = 'c:'.$id.':'.$world;
+                }
             }
             if ($room !== null) {
                 $keys[] = 'r:'.$room.':'.$world;

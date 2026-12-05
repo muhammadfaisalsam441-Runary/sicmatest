@@ -26,6 +26,9 @@
             'ROOM_CLOSED' => 'Bentrok penutupan ruang',
             'RESERVATION_CONFLICT' => 'Bentrok reservasi ruang',
             'LECTURER_UNAVAILABLE' => 'Di luar ketersediaan dosen',
+            'TEAM_EXCEEDS_LIMIT' => 'Tim dosen melebihi batas',
+            'JOINT_CANDIDATE' => 'Kandidat sesi gabungan',
+            'REPEAT_MERGE_SUGGESTION' => 'Saran gabung kelas mengulang',
         ];
         $issueOptions = $issues->pluck('code')->unique()->sort()->mapWithKeys(fn (string $code) => [$code => $issueLabels[$code] ?? $code]);
         $defaultInspectionSection = (request()->filled('tingkat') || request()->filled('jenis') || request()->filled('keparahan') || request()->filled('kategori'))
@@ -156,10 +159,30 @@
                     </form>
 
                     @forelse ($filteredIssues as $issue)
+                        @php
+                            $mergePair = null;
+                            if ($isDraft && in_array($issue->code, ['JOINT_CANDIDATE', 'REPEAT_MERGE_SUGGESTION'], true) && count($issue->session_ids ?? []) === 2) {
+                                $firstSession = $sessions->firstWhere('id', $issue->session_ids[0]);
+                                $secondSession = $sessions->firstWhere('id', $issue->session_ids[1]);
+                                if ($firstSession !== null && $secondSession !== null && ! $firstSession->is_locked && ! $secondSession->is_locked) {
+                                    $mergePair = [$firstSession, $secondSession];
+                                }
+                            }
+                        @endphp
                         <div class="flex flex-col gap-1.5 rounded-control border border-border p-3">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <x-status-badge :variant="$issue->severity === IssueSeverity::Error ? 'danger' : 'warning'">{{ $issue->severity === IssueSeverity::Error ? 'Masalah wajib' : 'Peringatan' }}</x-status-badge>
-                                <span class="text-xs font-medium text-muted">{{ $issueLabels[$issue->code] ?? $issue->code }}</span>
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <x-status-badge :variant="$issue->severity === IssueSeverity::Error ? 'danger' : 'warning'">{{ $issue->severity === IssueSeverity::Error ? 'Masalah wajib' : 'Peringatan' }}</x-status-badge>
+                                    <span class="text-xs font-medium text-muted">{{ $issueLabels[$issue->code] ?? $issue->code }}</span>
+                                </div>
+                                @if ($mergePair !== null)
+                                    <form method="POST" action="{{ route('admin.drafts.sessions.merge', [$version, $mergePair[0], 'tinjau' => $view]) }}">
+                                        @csrf
+                                        <input type="hidden" name="target_session_id" value="{{ $mergePair[1]->id }}">
+                                        <input type="hidden" name="redirect" value="inspect">
+                                        <x-button type="submit" variant="secondary" size="sm">Gabungkan ke sesi reguler</x-button>
+                                    </form>
+                                @endif
                             </div>
                             <p class="text-sm">{{ $issue->message }}</p>
                             @foreach ($sessions->whereIn('id', $issue->session_ids ?? []) as $session)

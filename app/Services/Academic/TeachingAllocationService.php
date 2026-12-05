@@ -17,6 +17,7 @@ use App\Services\Account\AuditLogger;
 use App\Services\Scheduling\ScheduleDraftService;
 use App\Services\Scheduling\SchedulerService;
 use App\Services\Scheduling\ScheduleValidator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -88,103 +89,98 @@ class TeachingAllocationService
 
         $before = $current;
 
-        // Fase 1: Rampingkan kelas yang memiliki lebih dari 1 mitra menjadi maksimal 1 pengampu + 1 mitra.
+        // Fase 1: Rampingkan kelas dengan lebih dari 2 dosen (pengampu/mitra berlebih) menjadi maksimal 1 pengampu + 1 mitra.
         $trims = [];
-        $partnerAssignmentsByOffering = $assignments
-            ->where('role', TeachingRole::Partner)
-            ->groupBy('course_offering_id');
+        $assignmentsByOffering = $assignments->groupBy('course_offering_id');
 
-        foreach ($partnerAssignmentsByOffering as $offeringId => $partnerRows) {
+        foreach ($assignmentsByOffering as $offeringId => $offeringRows) {
             $offering = $offerings->get($offeringId);
             if ($offering === null) {
                 continue;
             }
 
-            $partnersByLecturer = $partnerRows->groupBy('lecturer_id');
-            if ($partnersByLecturer->count() <= 1) {
+            if ($offeringRows->pluck('lecturer_id')->unique()->count() <= 2) {
                 continue;
             }
 
             $label = ($offering->course?->name ?? 'Mata kuliah #'.$offering->course_id).' · '.$offering->classGroup?->name;
             $sksValue = $this->loads->semesterSks($offering);
             $sksCents = ($sksValue !== null && $sksValue > 0) ? $sksValue * 100 : 0;
+            $removedIds = [];
 
-            $candidates = [];
-            foreach ($partnersByLecturer as $lecturerId => $rows) {
-                $candidates[$lecturerId] = [
-                    'lecturer_id' => (int) $lecturerId,
-                    'assignment_ids' => $rows->modelKeys(),
-                    'locked' => $rows->contains('is_locked', true),
-                    'max_assignment_id' => (int) $rows->max('id'),
-                ];
-            }
+            // Langkah 1a: Rampingkan pengampu berlebih jika total dosen unik pada penawaran > 2.
+            $leads = $this->trimCandidatesByLecturer($offeringRows->where('role', TeachingRole::Lead));
+            $distinctCount = fn (): int => $offeringRows
+                ->reject(fn (TeachingAssignment $assignment): bool => isset($removedIds[$assignment->id]))
+                ->pluck('lecturer_id')
+                ->unique()
+                ->count();
 
-            while (count($candidates) > 1) {
-                $bestScore = null;
-                $bestId = null;
-                $bestReason = '';
+            while (count($leads) > 1 && $distinctCount() > 2) {
+                $picked = $this->pickTrimCandidate($leads, $offering->course_id, $policy, $current, $excludedSet, $sksCents);
+                if ($picked === null) {
+                    $warnings[] = "{$label} memiliki lebih dari satu pengampu namun semuanya terkunci. Buka kunci salah satu pengampu agar tim dapat dirampingkan menjadi maksimal 2 dosen.";
 
-                foreach ($candidates as $lecturerId => $candidate) {
-                    if ($candidate['locked'] || ! isset($policy[$lecturerId])) {
-                        continue;
-                    }
-
-                    $max = $policy[$lecturerId]['max'];
-                    $target = $policy[$lecturerId]['target'];
-                    $loadBefore = $current[$lecturerId];
-                    $loadAfter = max(0, $loadBefore - $sksCents);
-
-                    $overloadGain = $max === null ? 0 : max(0, $loadBefore - $max) - max(0, $loadAfter - $max);
-                    $targetGain = $target === null ? 0 : ($loadBefore - $target) ** 2 - ($loadAfter - $target) ** 2;
-                    $isExcluded = isset($excludedSet[$offering->course_id.':'.$lecturerId]) ? 1 : 0;
-
-                    $score = [$overloadGain, $targetGain, $isExcluded, $loadBefore, $candidate['max_assignment_id']];
-
-                    if ($bestScore === null || $score > $bestScore) {
-                        $bestScore = $score;
-                        $bestId = $lecturerId;
-                        $bestReason = match (true) {
-                            $overloadGain > 0 => 'Mengurangi beban berlebih di atas maksimum',
-                            $targetGain > 0 => 'Menurunkan beban mendekati target SKS',
-                            $isExcluded === 1 => 'MK dikecualikan untuk dosen ini di Data Dosen',
-                            default => 'Menjaga tim maksimal 1 pengampu dan 1 mitra',
-                        };
-                    }
+                    break;
                 }
 
-                if ($bestId === null) {
+                $bestId = $picked['lecturer_id'];
+                $chosen = $leads[$bestId];
+                unset($leads[$bestId]);
+
+                $this->applyTrimCandidate(
+                    $chosen,
+                    $offering,
+                    $offeringRows,
+                    $removedIds,
+                    $current,
+                    $owners,
+                    $units,
+                    $trims,
+                    $lecturers,
+                    $label,
+                    $sksCents,
+                    TeachingRole::Lead,
+                    $picked['reason'],
+                );
+            }
+
+            // Langkah 1b: Rampingkan mitra berlebih (di luar dosen yang masih menjadi pengampu).
+            $remainingLeadIds = array_keys($leads);
+            $partnerRows = $offeringRows->filter(
+                fn (TeachingAssignment $assignment): bool => $assignment->role === TeachingRole::Partner
+                    && ! isset($removedIds[$assignment->id])
+                    && ! in_array($assignment->lecturer_id, $remainingLeadIds, true),
+            );
+            $partners = $this->trimCandidatesByLecturer($partnerRows);
+
+            while (count($partners) > 1) {
+                $picked = $this->pickTrimCandidate($partners, $offering->course_id, $policy, $current, $excludedSet, $sksCents);
+                if ($picked === null) {
                     $warnings[] = "{$label} memiliki lebih dari satu mitra namun semuanya terkunci. Buka kunci salah satu mitra agar tim dapat dirampingkan menjadi maksimal 2 dosen.";
 
                     break;
                 }
 
-                $chosen = $candidates[$bestId];
-                unset($candidates[$bestId]);
+                $bestId = $picked['lecturer_id'];
+                $chosen = $partners[$bestId];
+                unset($partners[$bestId]);
 
-                $trimmedIds = $chosen['assignment_ids'];
-                $stillHasOtherRole = $assignments->contains(fn (TeachingAssignment $assignment): bool => $assignment->course_offering_id === $offering->id
-                    && $assignment->lecturer_id === $bestId
-                    && ! in_array($assignment->id, $trimmedIds, true));
-
-                if (! $stillHasOtherRole) {
-                    $current[$bestId] = max(0, $current[$bestId] - $sksCents);
-                    unset($owners[$offering->id][$bestId]);
-                    $units = array_values(array_filter(
-                        $units,
-                        fn (array $unit): bool => ! ($unit['offering_id'] === $offering->id && $unit['from'] === $bestId),
-                    ));
-                }
-
-                $trims[] = [
-                    'offering_id' => $offering->id,
-                    'label' => $label,
-                    'lecturer_id' => $bestId,
-                    'lecturer_name' => $lecturers[$bestId]?->name ?? 'Dosen #'.$bestId,
-                    'assignment_ids' => $trimmedIds,
-                    'sks' => $sksCents / 100,
-                    'role' => TeachingRole::Partner->label(),
-                    'reason' => $bestReason,
-                ];
+                $this->applyTrimCandidate(
+                    $chosen,
+                    $offering,
+                    $offeringRows,
+                    $removedIds,
+                    $current,
+                    $owners,
+                    $units,
+                    $trims,
+                    $lecturers,
+                    $label,
+                    $sksCents,
+                    TeachingRole::Partner,
+                    $picked['reason'],
+                );
             }
         }
 
@@ -351,5 +347,153 @@ class TeachingAllocationService
 
             return ['count' => count($plan['moves']), 'trimmed' => count($plan['trims']), 'draft_id' => $draft?->id];
         }, attempts: 3);
+    }
+
+    /**
+     * Kelompokkan penugasan per dosen untuk kandidat perampingan satu peran.
+     *
+     * @param  Collection<int, TeachingAssignment>  $rows
+     * @return array<int, array{lecturer_id: int, assignment_ids: list<int>, locked: bool, max_assignment_id: int}>
+     */
+    private function trimCandidatesByLecturer(Collection $rows): array
+    {
+        $candidates = [];
+        foreach ($rows->groupBy('lecturer_id') as $lecturerId => $lecturerRows) {
+            $candidates[(int) $lecturerId] = [
+                'lecturer_id' => (int) $lecturerId,
+                'assignment_ids' => array_values($lecturerRows->modelKeys()),
+                'locked' => $lecturerRows->contains('is_locked', true),
+                'max_assignment_id' => (int) $lecturerRows->max('id'),
+            ];
+        }
+
+        return $candidates;
+    }
+
+    /**
+     * Pilih kandidat dosen tak terkunci dengan skor perampingan tertinggi.
+     *
+     * @param  array<int, array{lecturer_id: int, assignment_ids: list<int>, locked: bool, max_assignment_id: int}>  $candidates
+     * @param  array<int, array{target: int|null, max: int|null, receive: bool}>  $policy
+     * @param  array<int, int>  $current
+     * @param  array<string, bool>  $excludedSet
+     * @return array{lecturer_id: int, reason: string}|null
+     */
+    private function pickTrimCandidate(
+        array $candidates,
+        int $courseId,
+        array $policy,
+        array $current,
+        array $excludedSet,
+        int $sksCents,
+    ): ?array {
+        $bestScore = null;
+        $bestId = null;
+        $bestReason = '';
+
+        foreach ($candidates as $lecturerId => $candidate) {
+            if ($candidate['locked'] || ! isset($policy[$lecturerId])) {
+                continue;
+            }
+
+            $max = $policy[$lecturerId]['max'];
+            $target = $policy[$lecturerId]['target'];
+            $loadBefore = $current[$lecturerId];
+            $loadAfter = max(0, $loadBefore - $sksCents);
+
+            $overloadGain = $max === null ? 0 : max(0, $loadBefore - $max) - max(0, $loadAfter - $max);
+            $targetGain = $target === null ? 0 : ($loadBefore - $target) ** 2 - ($loadAfter - $target) ** 2;
+            $isExcluded = isset($excludedSet[$courseId.':'.$lecturerId]) ? 1 : 0;
+
+            $score = [$overloadGain, $targetGain, $isExcluded, $loadBefore, $candidate['max_assignment_id']];
+
+            if ($bestScore === null || $score > $bestScore) {
+                $bestScore = $score;
+                $bestId = $lecturerId;
+                $bestReason = match (true) {
+                    $overloadGain > 0 => 'Mengurangi beban berlebih di atas maksimum',
+                    $targetGain > 0 => 'Menurunkan beban mendekati target SKS',
+                    $isExcluded === 1 => 'MK dikecualikan untuk dosen ini di Data Dosen',
+                    default => 'Menjaga tim maksimal 1 pengampu dan 1 mitra',
+                };
+            }
+        }
+
+        if ($bestId === null) {
+            return null;
+        }
+
+        return ['lecturer_id' => $bestId, 'reason' => $bestReason];
+    }
+
+    /**
+     * Terapkan perampingan kandidat terpilih pada state sementara preview().
+     *
+     * @param  array{lecturer_id: int, assignment_ids: list<int>, locked: bool, max_assignment_id: int}  $chosen
+     * @param  Collection<int, TeachingAssignment>  $offeringRows
+     * @param  array<int, bool>  $removedIds
+     * @param  array<int, int>  $current
+     * @param  array<int, array<int, bool>>  $owners
+     * @param  list<array{offering_id: int, from: int, to: int, assignment_ids: list<int>, sks: int, locked: bool, role: string}>  $units
+     * @param  list<array{offering_id: int, label: string, lecturer_id: int, lecturer_name: string, assignment_ids: list<int>, sks: float|int, role: string, reason: string}>  $trims
+     * @param  Collection<int, Lecturer>  $lecturers
+     */
+    private function applyTrimCandidate(
+        array $chosen,
+        CourseOffering $offering,
+        Collection $offeringRows,
+        array &$removedIds,
+        array &$current,
+        array &$owners,
+        array &$units,
+        array &$trims,
+        Collection $lecturers,
+        string $label,
+        int $sksCents,
+        TeachingRole $role,
+        string $reason,
+    ): void {
+        $bestId = $chosen['lecturer_id'];
+        $trimmedIds = $chosen['assignment_ids'];
+
+        foreach ($trimmedIds as $trimmedId) {
+            $removedIds[$trimmedId] = true;
+        }
+
+        $remainingForLecturer = $offeringRows->filter(
+            fn (TeachingAssignment $assignment): bool => $assignment->lecturer_id === $bestId && ! isset($removedIds[$assignment->id]),
+        );
+
+        if ($remainingForLecturer->isEmpty()) {
+            $current[$bestId] = max(0, $current[$bestId] - $sksCents);
+            unset($owners[$offering->id][$bestId]);
+            $units = array_values(array_filter(
+                $units,
+                fn (array $unit): bool => ! ($unit['offering_id'] === $offering->id && $unit['from'] === $bestId),
+            ));
+        } else {
+            $remainingIds = array_values($remainingForLecturer->modelKeys());
+            $remainingLocked = $remainingForLecturer->contains('is_locked', true);
+            $remainingRole = $remainingForLecturer->pluck('role')->map(fn ($item): string => $item->label())->unique()->implode(' + ');
+
+            foreach ($units as $unitIndex => $unit) {
+                if ($unit['offering_id'] === $offering->id && $unit['from'] === $bestId) {
+                    $units[$unitIndex]['assignment_ids'] = $remainingIds;
+                    $units[$unitIndex]['locked'] = $remainingLocked;
+                    $units[$unitIndex]['role'] = $remainingRole;
+                }
+            }
+        }
+
+        $trims[] = [
+            'offering_id' => $offering->id,
+            'label' => $label,
+            'lecturer_id' => $bestId,
+            'lecturer_name' => $lecturers[$bestId]?->name ?? 'Dosen #'.$bestId,
+            'assignment_ids' => $trimmedIds,
+            'sks' => $sksCents / 100,
+            'role' => $role->label(),
+            'reason' => $reason,
+        ];
     }
 }

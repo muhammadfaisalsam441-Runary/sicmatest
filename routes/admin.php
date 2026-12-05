@@ -90,6 +90,9 @@ Route::get('/draf/{version}/unduh/excel', [DraftController::class, 'excel'])->na
 Route::get('/draf/{version}/unduh/pdf', [DraftController::class, 'pdf'])->name('drafts.pdf');
 Route::put('/draf/{version}/sesi/{session}', [DraftController::class, 'updateSession'])->scopeBindings()->name('drafts.sessions.update');
 Route::post('/draf/{version}/sesi/{session}/kunci', [DraftController::class, 'toggleLock'])->scopeBindings()->name('drafts.sessions.lock');
+Route::post('/draf/{version}/sesi/{session}/gabung', [DraftController::class, 'mergeSession'])->scopeBindings()->name('drafts.sessions.merge');
+Route::post('/draf/{version}/sesi/{session}/peserta', [DraftController::class, 'attachParticipant'])->scopeBindings()->name('drafts.sessions.attach-participant');
+Route::post('/draf/{version}/sesi/{session}/pisah', [DraftController::class, 'splitSession'])->scopeBindings()->name('drafts.sessions.split');
 Route::post('/draf/{version}/periksa', [DraftController::class, 'validateDraft'])->name('drafts.validate');
 Route::post('/draf/{version}/toleransi', [DraftController::class, 'toggleTolerance'])->can('publish-schedule')->name('drafts.tolerance');
 Route::post('/draf/{version}/tetapkan', [DraftController::class, 'publish'])->can('publish-schedule')->name('drafts.publish');

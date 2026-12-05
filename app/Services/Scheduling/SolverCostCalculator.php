@@ -19,6 +19,7 @@ class SolverCostCalculator
         ?int $room,
         ?int $roomCapacity = null,
         bool $freshMode = false,
+        ?string $roomType = null,
     ): int {
         $preferred = $session['preferred'] ?? null;
         $pattern = ($preferred === null || $preferred['start'] !== $start)
@@ -36,7 +37,23 @@ class SolverCostCalculator
             ? min(4, intdiv($roomCapacity - $session['students'], 15))
             : 0;
 
-        return $preferenceCost + $pattern + $wastePenalty;
+        return $preferenceCost + $pattern + $wastePenalty + $this->roomTypeCost($session['preferred_room_type'] ?? null, $roomType);
+    }
+
+    /**
+     * Penalti lunak ketidaksesuaian jenis ruang (lab/bengkel vs ruang kelas teori).
+     */
+    public function roomTypeCost(?string $preferredRoomType, ?string $roomType): int
+    {
+        if ($preferredRoomType === null || $roomType === null) {
+            return 0;
+        }
+
+        return match ($preferredRoomType) {
+            'lab' => in_array($roomType, ['lab', 'workshop'], true) ? 0 : 4,
+            'classroom' => $roomType === 'classroom' ? 0 : 4,
+            default => 0,
+        };
     }
 
     /**

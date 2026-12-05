@@ -215,3 +215,59 @@ test('file yang diunggah ulang diperiksa ulang jika status sebelumnya checked da
         ->and($rechecked->summary['errors'])->toBe(0)
         ->and($rechecked->rows()->where('status', ImportRowStatus::Error)->count())->toBe(0);
 });
+
+test('baris luring beda durasi di ruang dan jam mulai yang sama digabung dan mengambil jam selesai terlama', function () {
+    ClassGroup::factory()->create(['name' => 'PTIK U 21', 'code' => 'PTIK-U-21']);
+    $service = app(ScheduleImportService::class);
+
+    $import = $service->store(scheduleCsv([
+        ['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-09.10', 'AE 107', 'Rina Kartika', ''],
+        ['PTIK U 21', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'AE 107', 'Rina Kartika', ''],
+    ]), $this->period, $this->admin);
+
+    $rows = $import->rows()->orderBy('row_no')->get();
+    $secondIssues = collect($rows[1]->issues);
+    $draft = $service->commit($import, $this->admin);
+    $session = $draft->sessions()->sole();
+
+    expect($rows[1]->status)->toBe(ImportRowStatus::Ok)
+        ->and($secondIssues->contains(fn (array $issue): bool => $issue['level'] === 'info' && str_contains($issue['message'], 'Digabung otomatis dengan baris #2')))->toBeTrue()
+        ->and($session->start_minute)->toBe(450)
+        ->and($session->end_minute)->toBe(600)
+        ->and($session->participants()->pluck('name')->sort()->values()->all())->toBe(['PTIK U 21', 'Tekom C']);
+});
+
+test('baris daring dengan hari, jam mulai, mata kuliah, dan dosen pengampu yang sama digabung otomatis', function () {
+    $service = app(ScheduleImportService::class);
+
+    $import = $service->store(scheduleCsv([
+        ['Tekom C', 'TKM2301', 'Pemrograman Web', 'Selasa', '07.30-10.00', 'Online', 'Rina Kartika', ''],
+        ['PTIK B', 'TKM2301', 'Pemrograman Web', 'Selasa', '07.30-10.00', 'Online', 'Rina Kartika', ''],
+    ]), $this->period, $this->admin);
+
+    $rows = $import->rows()->orderBy('row_no')->get();
+    $draft = $service->commit($import, $this->admin);
+    $session = $draft->sessions()->sole();
+
+    expect($rows[1]->status)->toBe(ImportRowStatus::Ok)
+        ->and(collect($rows[1]->issues)->pluck('message')->implode(' '))->toContain('Digabung otomatis dengan baris #2')
+        ->and($session->mode)->toBe(SessionMode::Online)
+        ->and($session->participants()->pluck('name')->sort()->values()->all())->toBe(['PTIK B', 'Tekom C']);
+});
+
+test('baris dengan waktu, mata kuliah, dan pengampu sama tetapi ruang berbeda memunculkan peringatan near-joint', function () {
+    Room::factory()->create(['name' => 'AE 105']);
+    $service = app(ScheduleImportService::class);
+
+    $import = $service->store(scheduleCsv([
+        ['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'AE 107', 'Rina Kartika', ''],
+        ['PTIK B', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'AE 105', 'Rina Kartika', ''],
+    ]), $this->period, $this->admin);
+
+    $rows = $import->rows()->orderBy('row_no')->get();
+    $draft = $service->commit($import, $this->admin);
+
+    expect($rows[1]->status)->toBe(ImportRowStatus::Warning)
+        ->and(collect($rows[1]->issues)->pluck('message')->implode(' '))->toContain('Mirip baris #2')->toContain('ruang berbeda')
+        ->and($draft->sessions()->count())->toBe(2);
+});

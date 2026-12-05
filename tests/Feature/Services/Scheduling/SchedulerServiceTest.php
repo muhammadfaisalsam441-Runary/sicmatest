@@ -2,6 +2,7 @@
 
 use App\Enums\IssueSeverity;
 use App\Enums\OptimizationJobStatus;
+use App\Enums\RoomType;
 use App\Enums\ScheduleSource;
 use App\Enums\ScheduleVersionStatus;
 use App\Enums\SessionMode;
@@ -806,4 +807,221 @@ test('mode susun ulang segar menghapus preferensi sesi tidak terkunci, menjaga s
     }
 
     expect(collect($placements)->unique()->count())->toBeGreaterThan(1);
+});
+
+test('generator memprioritaskan jenis ruang sesuai sifat mata kuliah dan tetap layak saat jenis ruang pilihan tidak tersedia', function () {
+    config(['sicma.scheduler.run_mode' => 'sync']);
+
+    $labRoom = Room::factory()->create(['capacity' => 45, 'type' => RoomType::Lab]);
+    $lecturerA = Lecturer::factory()->create();
+    $lecturerB = Lecturer::factory()->create();
+
+    $draft = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => 3,
+        'status' => ScheduleVersionStatus::Draft,
+        'effective_from' => '2026-09-01',
+        'lock_version' => 0,
+    ]);
+
+    $labSession = ScheduleSession::factory()->unscheduled()->for($draft, 'version')->create([
+        'title' => 'Pemrograman Web + Lab',
+    ]);
+    $labSession->participants()->sync([$this->tekomC->id]);
+    $labSession->lecturers()->sync([$lecturerA->id => ['role' => 'lead']]);
+
+    $theorySession = ScheduleSession::factory()->unscheduled()->for($draft, 'version')->create([
+        'title' => 'Bahasa Indonesia',
+    ]);
+    $theorySession->participants()->sync([$this->ptikB->id]);
+    $theorySession->lecturers()->sync([$lecturerB->id => ['role' => 'lead']]);
+
+    $scheduler = app(SchedulerService::class);
+    $snapshot = $scheduler->snapshot($draft, ['type' => 'semester'], 15);
+    $sessionsById = collect($snapshot['sessions'])->keyBy('id');
+    $roomsById = collect($snapshot['rooms'])->keyBy('id');
+
+    expect($roomsById[$this->room->id]['type'])->toBe('classroom')
+        ->and($roomsById[$labRoom->id]['type'])->toBe('lab')
+        ->and($sessionsById[$labSession->id]['preferred_room_type'])->toBe('lab')
+        ->and($sessionsById[$theorySession->id]['preferred_room_type'])->toBe('classroom');
+
+    $job = $scheduler->start($this->period, ['type' => 'semester'], 15, $this->admin, $draft);
+    $newDraft = ScheduleVersion::query()->findOrFail($job->result['draft_version_id']);
+
+    expect($job->solver_status)->toBe(SolverStatus::Feasible)
+        ->and($newDraft->sessions()->where('title', 'Pemrograman Web + Lab')->sole()->room_id)->toBe($labRoom->id)
+        ->and($newDraft->sessions()->where('title', 'Bahasa Indonesia')->sole()->room_id)->toBe($this->room->id);
+
+    // Fallback: jika hanya tersedia ruang teori (Classroom), mata kuliah praktikum/+Lab tetap FEASIBLE.
+    $labRoom->delete();
+    $fallbackClassroomDraft = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => ($this->period->scheduleVersions()->max('version_no') ?? 0) + 1,
+        'status' => ScheduleVersionStatus::Draft,
+        'effective_from' => '2026-09-01',
+        'lock_version' => 0,
+    ]);
+    $fallbackLabSession = ScheduleSession::factory()->unscheduled()->for($fallbackClassroomDraft, 'version')->create([
+        'title' => 'Praktikum Basis Data',
+    ]);
+    $fallbackLabSession->participants()->sync([$this->tekomC->id]);
+    $fallbackLabSession->lecturers()->sync([$lecturerA->id => ['role' => 'lead']]);
+
+    $fallbackJob = $scheduler->start($this->period, ['type' => 'semester'], 15, $this->admin, $fallbackClassroomDraft);
+    $fallbackDraft = ScheduleVersion::query()->findOrFail($fallbackJob->result['draft_version_id']);
+
+    expect($fallbackJob->solver_status)->toBe(SolverStatus::Feasible)
+        ->and($fallbackDraft->sessions()->where('title', 'Praktikum Basis Data')->sole()->room_id)->toBe($this->room->id);
+
+    // Fallback sebaliknya: jika hanya tersedia ruang Lab, mata kuliah teori tetap FEASIBLE.
+    $this->room->update(['type' => RoomType::Lab]);
+    $fallbackLabOnlyDraft = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => ($this->period->scheduleVersions()->max('version_no') ?? 0) + 1,
+        'status' => ScheduleVersionStatus::Draft,
+        'effective_from' => '2026-09-01',
+        'lock_version' => 0,
+    ]);
+    $fallbackTheorySession = ScheduleSession::factory()->unscheduled()->for($fallbackLabOnlyDraft, 'version')->create([
+        'title' => 'Etika Profesi',
+    ]);
+    $fallbackTheorySession->participants()->sync([$this->ptikB->id]);
+    $fallbackTheorySession->lecturers()->sync([$lecturerB->id => ['role' => 'lead']]);
+
+    $fallbackLabOnlyJob = $scheduler->start($this->period, ['type' => 'semester'], 15, $this->admin, $fallbackLabOnlyDraft);
+    $fallbackLabOnlyResultDraft = ScheduleVersion::query()->findOrFail($fallbackLabOnlyJob->result['draft_version_id']);
+
+    expect($fallbackLabOnlyJob->solver_status)->toBe(SolverStatus::Feasible)
+        ->and($fallbackLabOnlyResultDraft->sessions()->where('title', 'Etika Profesi')->sole()->room_id)->toBe($this->room->id);
+});
+
+test('kelas mengulang PTIK U 21 mendapat profil ulang_senior dan dapat dijadwalkan bersamaan sementara kelas reguler tetap terpisah', function () {
+    config([
+        'sicma.scheduler.run_mode' => 'sync',
+        'sicma.scheduler.days' => [1],
+    ]);
+
+    // Batasi slot hanya 1 blok 100 menit di hari Senin agar dua sesi harus ditempatkan secara bersamaan.
+    $this->period->timeSlots()->where('start_minute', '>=', 550)->delete();
+
+    $secondRoom = Room::factory()->create(['capacity' => 45, 'type' => RoomType::Classroom]);
+    $lecturerA = Lecturer::factory()->create();
+    $lecturerB = Lecturer::factory()->create();
+    $repeatClass = ClassGroup::factory()->create([
+        'name' => 'PTIK U 21',
+        'cohort_year' => 2025,
+        'student_count' => 15,
+    ]);
+
+    $repeatDraft = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => 3,
+        'status' => ScheduleVersionStatus::Draft,
+        'effective_from' => '2026-09-01',
+        'lock_version' => 0,
+    ]);
+
+    $repeatSessionOne = ScheduleSession::factory()->unscheduled()->for($repeatDraft, 'version')->create([
+        'title' => 'Basis Data',
+    ]);
+    $repeatSessionOne->participants()->sync([$repeatClass->id]);
+    $repeatSessionOne->lecturers()->sync([$lecturerA->id => ['role' => 'lead']]);
+
+    $repeatSessionTwo = ScheduleSession::factory()->unscheduled()->for($repeatDraft, 'version')->create([
+        'title' => 'Sistem Operasi',
+    ]);
+    $repeatSessionTwo->participants()->sync([$repeatClass->id]);
+    $repeatSessionTwo->lecturers()->sync([$lecturerB->id => ['role' => 'lead']]);
+
+    $repeatSessionThree = ScheduleSession::factory()->unscheduled()->for($repeatDraft, 'version')->create([
+        'title' => '  basis   data  ',
+    ]);
+    $repeatSessionThree->participants()->sync([$repeatClass->id]);
+    $repeatSessionThree->lecturers()->sync([$lecturerB->id => ['role' => 'lead']]);
+
+    $scheduler = app(SchedulerService::class);
+    $snapshot = $scheduler->snapshot($repeatDraft, ['type' => 'semester'], 15);
+    $sessionsById = collect($snapshot['sessions'])->keyBy('id');
+
+    expect($snapshot['repeat_classes'])->toContain($repeatClass->id)
+        ->and($sessionsById[$repeatSessionOne->id]['cohort_profile'])->toBe('ulang_senior')
+        ->and($sessionsById[$repeatSessionTwo->id]['cohort_profile'])->toBe('ulang_senior')
+        ->and($sessionsById[$repeatSessionOne->id]['students'])->toBe(8)
+        ->and($sessionsById[$repeatSessionThree->id]['students'])->toBe(8)
+        ->and($sessionsById[$repeatSessionTwo->id]['students'])->toBe(15);
+
+    // Hapus sesi ke-3 sebelum uji penempatan bersamaan dua sesi (2 sesi pada 1 blok waktu).
+    $repeatSessionThree->delete();
+    $repeatDraft->increment('lock_version');
+
+    $repeatJob = $scheduler->start($this->period, ['type' => 'semester'], 15, $this->admin, $repeatDraft);
+    $repeatResultDraft = ScheduleVersion::query()->findOrFail($repeatJob->result['draft_version_id']);
+    $placedRepeatSessions = $repeatResultDraft->sessions()->orderBy('id')->get();
+
+    expect($repeatJob->solver_status)->toBe(SolverStatus::Feasible)
+        ->and($placedRepeatSessions)->toHaveCount(2)
+        ->and($placedRepeatSessions[0]->day_of_week)->toBe(1)
+        ->and($placedRepeatSessions[0]->start_minute)->toBe(450)
+        ->and($placedRepeatSessions[1]->day_of_week)->toBe(1)
+        ->and($placedRepeatSessions[1]->start_minute)->toBe(450)
+        ->and($placedRepeatSessions[0]->room_id)->not->toBe($placedRepeatSessions[1]->room_id);
+
+    // Kelas reguler (Tekom C) dengan kondisi identik TIDAK dapat dijadwalkan bersamaan.
+    $regularDraft = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => ($this->period->scheduleVersions()->max('version_no') ?? 0) + 1,
+        'status' => ScheduleVersionStatus::Draft,
+        'effective_from' => '2026-09-01',
+        'lock_version' => 0,
+    ]);
+
+    $regularSessionOne = ScheduleSession::factory()->unscheduled()->for($regularDraft, 'version')->create([
+        'title' => 'Basis Data',
+    ]);
+    $regularSessionOne->participants()->sync([$this->tekomC->id]);
+    $regularSessionOne->lecturers()->sync([$lecturerA->id => ['role' => 'lead']]);
+
+    $regularSessionTwo = ScheduleSession::factory()->unscheduled()->for($regularDraft, 'version')->create([
+        'title' => 'Sistem Operasi',
+    ]);
+    $regularSessionTwo->participants()->sync([$this->tekomC->id]);
+    $regularSessionTwo->lecturers()->sync([$lecturerB->id => ['role' => 'lead']]);
+
+    $regularSnapshot = $scheduler->snapshot($regularDraft, ['type' => 'semester'], 15);
+    expect($regularSnapshot['repeat_classes'])->not->toContain($this->tekomC->id);
+
+    $regularJob = $scheduler->start($this->period, ['type' => 'semester'], 15, $this->admin, $regularDraft);
+    expect($regularJob->solver_status)->toBe(SolverStatus::Unknown)
+        ->and($regularJob->result['publishable'])->toBeFalse()
+        ->and($regularJob->result['unplaced'])->toHaveCount(1);
+
+    // Dua sesi tetap yang sama-sama diikuti PTIK U 21 pada jam sama tidak dianggap bentrok di luar cakupan.
+    $fixedOverlapDraft = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => ($this->period->scheduleVersions()->max('version_no') ?? 0) + 1,
+        'status' => ScheduleVersionStatus::Draft,
+        'effective_from' => '2026-09-01',
+        'lock_version' => 0,
+    ]);
+    $inScopeOther = ScheduleSession::factory()->unscheduled()->for($fixedOverlapDraft, 'version')->create(['title' => 'Etika Profesi']);
+    $inScopeOther->participants()->sync([$this->ptikB->id]);
+    $inScopeOther->lecturers()->sync([$lecturerA->id => ['role' => 'lead']]);
+
+    $fixedRepeatA = ScheduleSession::factory()->for($fixedOverlapDraft, 'version')->create([
+        'room_id' => $this->room->id,
+        'day_of_week' => 1,
+        'start_minute' => 450,
+        'end_minute' => 550,
+    ]);
+    $fixedRepeatA->participants()->sync([$repeatClass->id]);
+    $fixedRepeatA->lecturers()->sync([$lecturerA->id => ['role' => 'lead']]);
+
+    $fixedRepeatB = ScheduleSession::factory()->for($fixedOverlapDraft, 'version')->create([
+        'room_id' => $secondRoom->id,
+        'day_of_week' => 1,
+        'start_minute' => 450,
+        'end_minute' => 550,
+    ]);
+    $fixedRepeatB->participants()->sync([$repeatClass->id]);
+    $fixedRepeatB->lecturers()->sync([$lecturerB->id => ['role' => 'lead']]);
+
+    $readiness = $scheduler->readiness($this->period, ['type' => 'kelas', 'class_ids' => [$this->ptikB->id]], $fixedOverlapDraft);
+    expect($readiness['warnings'])->not->toContain(
+        'Terdapat 1 bentrok bawaan pada sesi di luar cakupan yang akan terbawa ke draf baru. Gunakan cakupan "Seluruh semester" atau "Bagian terdampak" agar bentrok tersebut ikut ditata ulang.'
+    );
 });

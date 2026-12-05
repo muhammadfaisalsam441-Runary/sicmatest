@@ -247,3 +247,72 @@ test('toleransi draf menurunkan bentrok ruang, dosen, dan beban SKS menjadi peri
         ->and($issues->where('severity', IssueSeverity::Warning)->pluck('code')->sort()->values()->all())
         ->toBe(['LECTURER_CONFLICT', 'LOAD_EXCEEDED', 'ROOM_CONFLICT']);
 });
+
+test('kelas mengulang seperti PTIK U 21 bebas bentrok kelas saat terpasang di jam sama, sedangkan kelas reguler tetap bentrok', function () {
+    $repeat = ClassGroup::factory()->create(['name' => 'PTIK U 21', 'student_count' => 10]);
+    $regularA = ClassGroup::factory()->create(['name' => 'PTIK A 2024', 'student_count' => 30]);
+    $regularB = ClassGroup::factory()->create(['name' => 'PTIK B 2024', 'student_count' => 30]);
+    $room1 = Room::factory()->create(['name' => 'AE 101', 'capacity' => 50]);
+    $room2 = Room::factory()->create(['name' => 'AE 102', 'capacity' => 50]);
+
+    expect(ClassGroup::isRepeatClass('PTIK U 21'))->toBeTrue()
+        ->and(ClassGroup::isRepeatClass('TEKOM U 2022'))->toBeTrue()
+        ->and(ClassGroup::isRepeatClass('PTIK ULANG 2023'))->toBeTrue()
+        ->and(ClassGroup::isRepeatClass('PTIK A 2024'))->toBeFalse();
+
+    draftSession($this->draft, ['title' => 'Basis Data', 'room_id' => $room1->id, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 600], [$regularA, $repeat], [Lecturer::factory()->create()]);
+    draftSession($this->draft, ['title' => 'Basis Data', 'room_id' => $room2->id, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 600], [$regularB, $repeat], [Lecturer::factory()->create()]);
+
+    expect(issueCodes($this->draft))->toBe([]);
+
+    draftSession($this->draft, ['title' => 'Sistem Operasi', 'room_id' => Room::factory()->create()->id, 'day_of_week' => 1, 'start_minute' => 500, 'end_minute' => 650], [$regularA], [Lecturer::factory()->create()]);
+
+    expect(issueCodes($this->draft->fresh()))->toBe(['CLASS_CONFLICT']);
+});
+
+test('kapasitas ruang membagi jumlah mahasiswa kelas mengulang yang ikut pada k lebih dari satu sesi MK yang sama', function () {
+    $repeat = ClassGroup::factory()->create(['name' => 'PTIK U 21', 'student_count' => 20]);
+    $regA = ClassGroup::factory()->create(['name' => 'PTIK A 2024', 'student_count' => 30]);
+    $regB = ClassGroup::factory()->create(['name' => 'PTIK B 2024', 'student_count' => 35]);
+    $roomA = Room::factory()->create(['name' => 'AE 101', 'capacity' => 40]);
+    $roomB = Room::factory()->create(['name' => 'AE 102', 'capacity' => 40]);
+
+    // k = 2 sesi untuk "Pemrograman Web" => kontribusi PTIK U 21 = ceil(20 / 2) = 10 per sesi.
+    // Sesi A: 30 + 10 = 40 (pas kapasitas 40 -> tidak error/warning).
+    // Sesi B: 35 + 10 = 45 (> 40 -> CAPACITY_EXCEEDED).
+    $sessionA = draftSession($this->draft, ['title' => 'Pemrograman Web', 'room_id' => $roomA->id, 'day_of_week' => 1], [$regA, $repeat], [Lecturer::factory()->create()]);
+    $sessionB = draftSession($this->draft, ['title' => 'Pemrograman Web', 'room_id' => $roomB->id, 'day_of_week' => 2], [$regB, $repeat], [Lecturer::factory()->create()]);
+
+    $capacityIssues = app(ScheduleValidator::class)->validate($this->draft)
+        ->where('code', 'CAPACITY_EXCEEDED')
+        ->values();
+
+    expect($capacityIssues)->toHaveCount(1)
+        ->and($capacityIssues->first()->session_ids)->toBe([$sessionB->id])
+        ->and($capacityIssues->first()->message)->toContain('45 mahasiswa')
+        ->and($sessionA->id)->not->toBe($sessionB->id);
+});
+
+test('validator menyarankan penggabungan untuk sesi paralel beda ruang (JOINT_CANDIDATE) dan kelas mengulang terpisah (REPEAT_MERGE_SUGGESTION)', function () {
+    $lead = Lecturer::factory()->create();
+    $regA = ClassGroup::factory()->create(['name' => 'PTIK A 2024']);
+    $regB = ClassGroup::factory()->create(['name' => 'PTIK B 2024']);
+    $repeat = ClassGroup::factory()->create(['name' => 'PTIK U 21']);
+    $room1 = Room::factory()->create(['name' => 'AE 104']);
+    $room2 = Room::factory()->create(['name' => 'AE 105']);
+
+    $sA = draftSession($this->draft, ['title' => 'Algoritma', 'room_id' => $room1->id, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 600], [$regA], [$lead]);
+    $sB = draftSession($this->draft, ['title' => 'Algoritma', 'room_id' => $room2->id, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 600], [$regB], [$lead]);
+    $sRepeat = draftSession($this->draft, ['title' => 'Algoritma', 'mode' => SessionMode::Unscheduled, 'room_id' => null, 'day_of_week' => null, 'start_minute' => null, 'end_minute' => null], [$repeat], [$lead]);
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft);
+    $joint = $issues->firstWhere('code', 'JOINT_CANDIDATE');
+    $repeatSuggestion = $issues->firstWhere('code', 'REPEAT_MERGE_SUGGESTION');
+
+    expect($joint)->not->toBeNull()
+        ->and($joint->severity)->toBe(IssueSeverity::Warning)
+        ->and($joint->session_ids)->toBe([$sA->id, $sB->id])
+        ->and($repeatSuggestion)->not->toBeNull()
+        ->and($repeatSuggestion->severity)->toBe(IssueSeverity::Warning)
+        ->and($repeatSuggestion->session_ids)->toBe([$sRepeat->id, $sA->id]);
+});

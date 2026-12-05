@@ -27,6 +27,22 @@ class ClassGroup extends Model
     use HasFactory, SoftDeletes;
 
     /**
+     * Deteksi apakah nama kelas merupakan kelas mengulang (mis. "ULANG", "PTIK U 21", "TEKOM U 2022").
+     */
+    public static function isRepeatClass(?string $name): bool
+    {
+        return $name !== null && preg_match('/\bULANG\b|\bU\s+\d{2,4}\b/i', $name) === 1;
+    }
+
+    /**
+     * Apakah kelas ini merupakan kelas mengulang.
+     */
+    public function isRepeat(): bool
+    {
+        return static::isRepeatClass($this->name);
+    }
+
+    /**
      * Format kode kelas unik tanpa menggandakan tahun angkatan jika sudah ada di nama kelas.
      */
     public static function formatCode(string $name, ?int $cohortYear = null, ?int $ignoreId = null): string
@@ -114,7 +130,7 @@ class ClassGroup extends Model
             ->orderByRaw('CASE WHEN cohort_year IS NULL THEN 1 ELSE 0 END')
             ->orderByDesc('cohort_year')
             ->orderByRaw("CASE
-                WHEN LOWER(name) LIKE '%ulang%' THEN 2
+                WHEN LOWER(name) LIKE '%ulang%' OR LOWER(name) LIKE '% u %' THEN 2
                 WHEN LOWER(name) LIKE '%pilihan%' THEN 1
                 ELSE 0
             END")

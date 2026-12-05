@@ -34,13 +34,14 @@ test('CSV jadwal jurusan terimpor tanpa galat dan kuliah gabungan menjadi satu s
     expect($import->status)->toBe(ImportStatus::Checked)
         ->and($import->summary['rows'])->toBe(364)
         ->and($import->summary['errors'])->toBe(0)
-        ->and($import->summary['warnings'])->toBe(0);
+        // Dua baris Pemrograman Web (TEKOM A & B 2025) memiliki > 1 dosen mitra (peringatan sejak aturan maks 2 dosen).
+        ->and($import->summary['warnings'])->toBe(2);
 
     $draft = $service->commit($import, $admin);
 
     expect($draft->sessions()->count())->toBe(362)
         ->and($draft->sessions()->has('participants', '>', 1)->count())->toBe(2)
-        // Dua bentrok ini memang ada di PDF sumber (PTIK ULANG 2025 hari Senin; Alifya NFH hari Rabu).
+        // Bentrok PTIK ULANG 2025 kini direlaksasi oleh aturan kelas mengulang (isRepeat), sehingga tersisa LECTURER_CONFLICT (Alifya NFH hari Rabu).
         ->and(ScheduleIssue::query()->whereBelongsTo($draft, 'version')->blocking()->pluck('code')->sort()->values()->all())
-        ->toBe(['CLASS_CONFLICT', 'LECTURER_CONFLICT']);
+        ->toBe(['LECTURER_CONFLICT']);
 });

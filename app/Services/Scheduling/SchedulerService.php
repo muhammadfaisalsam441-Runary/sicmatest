@@ -14,6 +14,7 @@ use App\Enums\SessionPhase;
 use App\Enums\SolverStatus;
 use App\Exceptions\DomainException;
 use App\Jobs\RunScheduleOptimization;
+use App\Models\Academic\ClassGroup;
 use App\Models\Academic\Period;
 use App\Models\Lecturer\LecturerAvailability;
 use App\Models\Room\Room;
@@ -29,6 +30,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -544,7 +546,15 @@ class SchedulerService
         $from = CarbonImmutable::today()->max($period->start_date)->max($base->effective_from);
         $to = CarbonImmutable::parse($period->end_date->toDateString());
         $periodYear = $period->start_date?->year ?? CarbonImmutable::today()->year;
-        $lecturers = $inScope->flatMap->lecturers->merge($fixed->flatMap->lecturers)->unique('id');
+        $allSessions = $inScope->merge($fixed);
+        $lecturers = $allSessions->flatMap->lecturers->unique('id');
+        $repeatClasses = $allSessions->flatMap->participants
+            ->filter(fn (ClassGroup $class): bool => ClassGroup::isRepeatClass($class->name))
+            ->pluck('id')
+            ->unique()
+            ->values()
+            ->all();
+        $repeatTitleCounts = $this->repeatClassTitleCounts($allSessions);
 
         return [
             'base_lock_version' => $base->lock_version,
@@ -558,9 +568,14 @@ class SchedulerService
             'days' => config('sicma.scheduler.days'),
             'friday_break' => config('sicma.scheduler.friday_break', ['start' => 720, 'end' => 790]),
             'slots' => $slots->map(fn ($slot): array => ['label' => $slot->label, 'start' => $slot->start_minute, 'end' => $slot->end_minute])->all(),
-            'rooms' => Room::query()->where('is_active', true)->get()->map(fn (Room $room): array => ['id' => $room->id, 'capacity' => $room->capacity])->all(),
+            'rooms' => Room::query()->where('is_active', true)->get()->map(fn (Room $room): array => [
+                'id' => $room->id,
+                'capacity' => $room->capacity,
+                'type' => $room->type->value,
+            ])->all(),
             'leaders' => $lecturers->filter(fn ($lecturer): bool => $lecturer->leadershipTerms->contains(fn ($term): bool => $term->valid_from->toDateString() <= $to->toDateString()
                 && ($term->valid_to === null || $term->valid_to->toDateString() >= $from->toDateString())))->pluck('id')->values()->all(),
+            'repeat_classes' => $repeatClasses,
             'unavailable' => LecturerAvailability::query()
                 ->whereBelongsTo($period)
                 ->where('type', AvailabilityType::Unavailable)
@@ -587,8 +602,9 @@ class SchedulerService
                 'phase' => $session->phase->value,
                 'lecturers' => $session->lecturers->pluck('id')->all(),
                 'classes' => $session->participants->pluck('id')->all(),
-                'students' => $session->participants->pluck('student_count')->contains(null) || $session->participants->isEmpty() ? null : $session->participants->sum('student_count'),
+                'students' => $this->sessionStudentCount($session, $repeatTitleCounts),
                 'cohort_profile' => $this->cohortProfile($session, $periodYear),
+                'preferred_room_type' => $this->preferredRoomType($session),
                 'locked' => $session->is_locked && $this->isTimed($session) ? ['day' => $session->day_of_week, 'start' => $session->start_minute, 'room' => $session->room_id] : null,
                 'preferred' => ($strategy === self::STRATEGY_FRESH && ! $session->is_locked)
                     ? null
@@ -780,17 +796,151 @@ class SchedulerService
         return $rows;
     }
 
+    /**
+     * Hitung kemunculan setiap kelas mengulang per judul ternormalisasi di seluruh sesi cakupan & tetap.
+     *
+     * @param  Collection<int, ScheduleSession>  $sessions
+     * @return array<int, array<string, int>>
+     */
+    private function repeatClassTitleCounts(Collection $sessions): array
+    {
+        $counts = [];
+
+        foreach ($sessions as $session) {
+            $normalizedTitle = Str::lower(Str::squish($session->title));
+
+            foreach ($session->participants->unique('id') as $class) {
+                if (! ClassGroup::isRepeatClass($class->name)) {
+                    continue;
+                }
+
+                $counts[$class->id][$normalizedTitle] = ($counts[$class->id][$normalizedTitle] ?? 0) + 1;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Hitung jumlah mahasiswa efektif sesi; kelas mengulang di k > 1 sesi berjudul sama dibagi rata.
+     *
+     * @param  array<int, array<string, int>>  $repeatTitleCounts
+     */
+    private function sessionStudentCount(ScheduleSession $session, array $repeatTitleCounts): ?int
+    {
+        if ($session->participants->isEmpty() || $session->participants->pluck('student_count')->contains(null)) {
+            return null;
+        }
+
+        $normalizedTitle = Str::lower(Str::squish($session->title));
+
+        return $session->participants->sum(function (ClassGroup $class) use ($normalizedTitle, $repeatTitleCounts): int {
+            $count = (int) $class->student_count;
+            if (! ClassGroup::isRepeatClass($class->name)) {
+                return $count;
+            }
+
+            $split = $repeatTitleCounts[$class->id][$normalizedTitle] ?? 1;
+
+            return $split > 1 ? (int) ceil($count / $split) : $count;
+        });
+    }
+
+    private function preferredRoomType(ScheduleSession $session): ?string
+    {
+        $texts = array_values(array_filter([
+            $session->title !== '' ? Str::lower($session->title) : null,
+            $session->courseOffering?->course?->name !== null ? Str::lower($session->courseOffering->course->name) : null,
+        ]));
+
+        if ($texts === []) {
+            return null;
+        }
+
+        $labKeywords = [
+            '+ lab',
+            '+lab',
+            'praktikum',
+            'pemrograman',
+            'jaringan komputer',
+            'administrasi jaringan',
+            'basis data',
+            'struktur data',
+            'mikroprosessor',
+            'mikrokontroler',
+            'embedded',
+            'robotika',
+            'sensor',
+            'vr ar',
+            'augmented reality',
+            'animasi',
+            'multimedia',
+            'komputer grafis',
+            'citra digital',
+            'cloud computing',
+            'keamanan jaringan',
+            'vlsi',
+        ];
+
+        foreach ($texts as $text) {
+            foreach ($labKeywords as $keyword) {
+                if (str_contains($text, $keyword)) {
+                    return 'lab';
+                }
+            }
+        }
+
+        $classroomKeywords = [
+            'pendidikan agama',
+            'bahasa indonesia',
+            'bahasa inggris',
+            'pendidikan pancasila',
+            'pendidikan kewarganegaraan',
+            'pengantar kependidikan',
+            'profesi kependidikan',
+            'psikologi pendidikan',
+            'strategi pembelajaran',
+            'perencanaan pembelajaran',
+            'evaluasi pembelajaran',
+            'kewirausahaan',
+            'metodologi penelitian',
+            'etika profesi',
+            'matematika',
+            'aljabar',
+            'statistik',
+            'literasi sains',
+            'pengantar ilmu komputer',
+            'pengantar teknik komputer',
+            'inovasi teknologi',
+            'manajemen proyek',
+            'tata kelola',
+            'kapita selekta',
+            'kesehatan dan keselamatan kerja',
+            'pembelajaran mikro',
+        ];
+
+        foreach ($texts as $text) {
+            foreach ($classroomKeywords as $keyword) {
+                if (str_contains($text, $keyword)) {
+                    return 'classroom';
+                }
+            }
+        }
+
+        return null;
+    }
+
     private function cohortProfile(ScheduleSession $session, int $periodYear): ?string
     {
         if ($session->participants->isEmpty()) {
             return null;
         }
-        $isUlangOrSenior = $session->participants->contains(fn ($class): bool => str_contains(strtoupper((string) $class->name), 'ULANG')
+        $isUlangOrSenior = $session->participants->contains(fn (ClassGroup $class): bool => ClassGroup::isRepeatClass($class->name)
             || ($class->cohort_year !== null && $class->cohort_year <= $periodYear - 3));
         if ($isUlangOrSenior) {
             return 'ulang_senior';
         }
-        $isMaba = $session->participants->contains(fn ($class): bool => $class->cohort_year !== null && $class->cohort_year >= $periodYear);
+        $isMaba = $session->participants->contains(fn (ClassGroup $class): bool => $class->cohort_year !== null && $class->cohort_year >= $periodYear);
 
         return $isMaba ? 'maba' : 'reguler';
     }
@@ -822,7 +972,11 @@ class SchedulerService
             return true;
         }
 
-        return $a->participants->pluck('id')->intersect($b->participants->pluck('id'))->isNotEmpty();
+        $nonRepeatIds = fn (ScheduleSession $session): Collection => $session->participants
+            ->reject(fn (ClassGroup $class): bool => ClassGroup::isRepeatClass($class->name))
+            ->pluck('id');
+
+        return $nonRepeatIds($a)->intersect($nonRepeatIds($b))->isNotEmpty();
     }
 
     /**

@@ -1,7 +1,9 @@
 @use('App\Enums\IssueSeverity')
 @use('App\Enums\SessionMode')
 @use('App\Enums\SessionPhase')
+@use('App\Models\Academic\ClassGroup')
 @use('App\Support\Wita')
+@use('Illuminate\Support\Str')
 @extends('layouts.admin')
 
 @section('title', 'Susun Jadwal')
@@ -206,7 +208,12 @@
                                         @endif
                                     </td>
                                     <td class="px-4 py-3 font-medium">{{ $session->title }}</td>
-                                    <td class="px-4 py-3">{{ $session->participants->pluck('name')->implode(' + ') }}</td>
+                                    <td class="px-4 py-3">
+                                        <span>{{ $session->participants->pluck('name')->implode(' + ') }}</span>
+                                        @if ($session->participants->count() > 1)
+                                            <span class="ml-1.5 inline-flex items-center rounded-full border border-border bg-page px-2 py-0.5 text-[11px] font-medium text-muted">Gabungan</span>
+                                        @endif
+                                    </td>
                                     <td class="px-4 py-3">{{ match ($session->mode) { SessionMode::Online => 'Online', SessionMode::Unscheduled => '—', default => $session->room?->name ?? 'Tanpa ruang' } }}</td>
                                     <td class="px-4 py-3 text-muted">
                                         {{ $session->lecturers->map(fn ($lecturer) => ($lecturer->pivot->role === 'lead' ? 'Pengampu: ' : 'Mitra: ').$lecturer->name)->implode(' • ') ?: '—' }}
@@ -249,7 +256,34 @@
 
 @push('dialogs')
     @if ($isDraft && $editing)
-        <x-modal name="edit-session" title="Ubah jadwal" :show="true" width="max-w-[520px]">
+        @php
+            $attachableOptions = ClassGroup::groupedOptions($attachableClasses);
+            $editingNormalizedTitle = Str::lower(Str::squish($editing->title));
+            $formatCandidateLabel = function ($candidate) use ($clock): string {
+                $classes = $candidate->participants->pluck('name')->implode(' + ') ?: 'Tanpa kelas';
+                $when = $candidate->day_of_week !== null && $candidate->start_minute !== null
+                    ? Wita::dayName($candidate->day_of_week).' '.$clock($candidate->start_minute).'–'.$clock($candidate->end_minute)
+                    : 'Belum terjadwal';
+                $room = match ($candidate->mode) {
+                    SessionMode::Online => 'Online',
+                    SessionMode::Unscheduled => '—',
+                    default => $candidate->room?->name ?? 'Tanpa ruang',
+                };
+
+                return "{$candidate->title} ({$classes}) • {$when} • {$room}";
+            };
+            $sameCourseCandidates = $mergeCandidates
+                ->filter(fn ($candidate) => Str::lower(Str::squish($candidate->title)) === $editingNormalizedTitle)
+                ->mapWithKeys(fn ($candidate) => [$candidate->id => $formatCandidateLabel($candidate)]);
+            $otherCandidates = $mergeCandidates
+                ->reject(fn ($candidate) => Str::lower(Str::squish($candidate->title)) === $editingNormalizedTitle)
+                ->mapWithKeys(fn ($candidate) => [$candidate->id => $formatCandidateLabel($candidate)]);
+            $mergeCandidateOptions = array_filter([
+                'Mata kuliah sama' => $sameCourseCandidates->all(),
+                'Sesi lain' => $otherCandidates->all(),
+            ]);
+        @endphp
+        <x-modal name="edit-session" title="Ubah jadwal" :show="true" width="max-w-[560px]">
             <p class="-mt-3 mb-4 text-sm text-muted">{{ $editing->participants->pluck('name')->implode(' + ') }} — {{ $editing->title }}</p>
             <form method="POST" action="{{ route('admin.drafts.sessions.update', [$version, $editing, 'tinjau' => $view]) }}" class="flex flex-col gap-4" x-data="{ mode: @js(old('mode', $editing->mode->value)) }">
                 @csrf
@@ -284,6 +318,61 @@
                     <x-button type="submit">Simpan ke draf</x-button>
                 </div>
             </form>
+
+            <div class="mt-5 flex flex-col gap-3 border-t border-border pt-4">
+                <div class="flex items-center justify-between gap-2">
+                    <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">Peserta & penggabungan sesi</h4>
+                    @if ($editing->participants->count() > 1)
+                        <span class="inline-flex items-center rounded-full border border-border bg-page px-2 py-0.5 text-[11px] font-medium text-muted">Gabungan ({{ $editing->participants->count() }} kelas)</span>
+                    @endif
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                    @foreach ($editing->participants as $participant)
+                        <div class="flex items-center justify-between gap-2 rounded-control border border-border bg-page px-3 py-2 text-xs sm:text-sm">
+                            <span class="font-medium text-ink">
+                                {{ $participant->name }}
+                                @if ($participant->isRepeat())
+                                    <span class="ml-1 rounded-full border border-border bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">Mengulang</span>
+                                @endif
+                            </span>
+                            @if ($editing->participants->count() > 1)
+                                <form method="POST" action="{{ route('admin.drafts.sessions.split', [$version, $editing, 'tinjau' => $view]) }}">
+                                    @csrf
+                                    <input type="hidden" name="class_group_id" value="{{ $participant->id }}">
+                                    <x-button type="submit" variant="secondary" size="sm">Pisah</x-button>
+                                </form>
+                            @endif
+                        </div>
+                    @endforeach
+                </div>
+
+                @if ($attachableOptions !== [])
+                    <form method="POST" action="{{ route('admin.drafts.sessions.attach-participant', [$version, $editing, 'tinjau' => $view]) }}" class="flex flex-col gap-1.5">
+                        @csrf
+                        <label for="attach_class_group_id" class="text-xs font-semibold text-ink">Tambah kelas ikut gabung</label>
+                        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                            <div class="flex-1">
+                                <x-select id="attach_class_group_id" name="class_group_id" :options="$attachableOptions" placeholder="Pilih kelas..." />
+                            </div>
+                            <x-button type="submit" variant="secondary" size="sm">Tambah</x-button>
+                        </div>
+                    </form>
+                @endif
+
+                @if ($mergeCandidateOptions !== [])
+                    <form method="POST" action="{{ route('admin.drafts.sessions.merge', [$version, $editing, 'tinjau' => $view]) }}" class="flex flex-col gap-1.5">
+                        @csrf
+                        <label for="merge_target_session_id" class="text-xs font-semibold text-ink">Gabungkan ke sesi lain</label>
+                        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                            <div class="flex-1">
+                                <x-select id="merge_target_session_id" name="target_session_id" :options="$mergeCandidateOptions" placeholder="Pilih sesi tujuan..." />
+                            </div>
+                            <x-button type="submit" variant="secondary" size="sm">Gabungkan</x-button>
+                        </div>
+                    </form>
+                @endif
+            </div>
         </x-modal>
     @endif
 

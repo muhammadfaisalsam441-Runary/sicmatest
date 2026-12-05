@@ -7,6 +7,7 @@ use App\Enums\ImportStatus;
 use App\Enums\LecturerProfileStatus;
 use App\Enums\ScheduleSource;
 use App\Enums\SessionMode;
+use App\Enums\TeachingRole;
 use App\Exceptions\DomainException;
 use App\Models\Academic\ClassGroup;
 use App\Models\Academic\Course;
@@ -215,9 +216,11 @@ class ScheduleImportService
         ];
 
         $seen = [];
+        $seenJoint = [];
+        $seenNear = [];
         $summary = ['rows' => 0, 'offline' => 0, 'online' => 0, 'unscheduled' => 0, 'warnings' => 0, 'errors' => 0, 'skipped' => 0];
 
-        DB::transaction(function () use ($import, $rows, $lookups, &$seen, &$summary): void {
+        DB::transaction(function () use ($import, $rows, $lookups, &$seen, &$seenJoint, &$seenNear, &$summary): void {
             foreach ($rows as $row) {
                 [$parsed, $issues] = $this->rowParser->parse($row['raw'], $lookups);
 
@@ -228,6 +231,31 @@ class ScheduleImportService
                     $status = ImportRowStatus::Skipped;
                 } else {
                     $seen[$key] = $row['row_no'];
+
+                    if (! in_array('error', array_column($issues, 'level'), true)) {
+                        $jointKey = $this->jointKey($parsed);
+                        if ($jointKey !== null) {
+                            if (isset($seenJoint[$jointKey])) {
+                                $firstRow = $seenJoint[$jointKey];
+                                $issues[] = ['level' => 'info', 'message' => "Digabung otomatis dengan baris #{$firstRow} menjadi satu sesi gabungan."];
+                            } else {
+                                $seenJoint[$jointKey] = $row['row_no'];
+                            }
+                        }
+
+                        $nearKey = $this->nearJointKey($parsed);
+                        if ($nearKey !== null) {
+                            if (isset($seenNear[$nearKey])) {
+                                if ($seenNear[$nearKey]['joint_key'] !== $jointKey) {
+                                    $otherRow = $seenNear[$nearKey]['row_no'];
+                                    $issues[] = ['level' => 'warning', 'message' => "Mirip baris #{$otherRow} (hari, jam mulai, mata kuliah, dan dosen pengampu sama tetapi ruang berbeda) — periksa apakah seharusnya digabung."];
+                                }
+                            } else {
+                                $seenNear[$nearKey] = ['row_no' => $row['row_no'], 'joint_key' => $jointKey];
+                            }
+                        }
+                    }
+
                     $levels = array_column($issues, 'level');
                     $status = match (true) {
                         in_array('error', $levels, true) => ImportRowStatus::Error,
@@ -286,6 +314,10 @@ class ScheduleImportService
 
         if ($jointKey !== null && isset($jointSessions[$jointKey])) {
             $session = $jointSessions[$jointKey];
+            if ($parsed['end_minute'] !== null && ($session->end_minute === null || $parsed['end_minute'] > $session->end_minute)) {
+                $session->end_minute = $parsed['end_minute'];
+                $session->save();
+            }
             $session->participants()->syncWithoutDetaching([$parsed['class_group_id']]);
             $this->attachLecturers($session, $offering, $parsed);
 
@@ -317,15 +349,74 @@ class ScheduleImportService
     }
 
     /**
+     * Kunci pengelompokan otomatis sesi gabungan: luring (hari, jam mulai, ruang, fase, judul) atau daring (hari, jam mulai, fase, judul, pengampu).
+     *
      * @param  array<string, mixed>  $parsed
      */
     private function jointKey(array $parsed): ?string
     {
-        if ($parsed['mode'] !== SessionMode::Offline->value || $parsed['room_id'] === null || $parsed['day'] === null || $parsed['start_minute'] === null) {
+        if ($parsed['day'] === null || $parsed['start_minute'] === null) {
             return null;
         }
 
-        return implode('|', [$parsed['day'], $parsed['start_minute'], $parsed['end_minute'], $parsed['room_id'], $parsed['phase'], Str::lower(Str::squish($parsed['title']))]);
+        $normalizedTitle = Str::lower(Str::squish((string) $parsed['title']));
+
+        if ($parsed['mode'] === SessionMode::Offline->value && $parsed['room_id'] !== null) {
+            return implode('|', ['offline', $parsed['day'], $parsed['start_minute'], $parsed['room_id'], $parsed['phase'], $normalizedTitle]);
+        }
+
+        if ($parsed['mode'] === SessionMode::Online->value && ! empty($parsed['lecturers'])) {
+            $leadKey = $this->leadLecturerKey($parsed);
+            if ($leadKey === null) {
+                return null;
+            }
+
+            return implode('|', ['online', $parsed['day'], $parsed['start_minute'], $parsed['phase'], $normalizedTitle, $leadKey]);
+        }
+
+        return null;
+    }
+
+    /**
+     * Kunci kedekatan baris terjadwal dengan pengampu yang sama untuk mendeteksi potensi sesi gabungan beda ruang/mode.
+     *
+     * @param  array<string, mixed>  $parsed
+     */
+    private function nearJointKey(array $parsed): ?string
+    {
+        if ($parsed['mode'] === SessionMode::Unscheduled->value || $parsed['day'] === null || $parsed['start_minute'] === null) {
+            return null;
+        }
+
+        $leadKey = $this->leadLecturerKey($parsed);
+        if ($leadKey === null) {
+            return null;
+        }
+
+        return implode('|', [
+            $parsed['day'],
+            $parsed['start_minute'],
+            $parsed['phase'],
+            Str::lower(Str::squish((string) $parsed['title'])),
+            $leadKey,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $parsed
+     */
+    private function leadLecturerKey(array $parsed): ?string
+    {
+        $lecturers = $parsed['lecturers'] ?? [];
+        if ($lecturers === []) {
+            return null;
+        }
+
+        $lead = collect($lecturers)->first(fn (array $entry): bool => ($entry['role'] ?? null) === TeachingRole::Lead->value) ?? $lecturers[0];
+
+        return $lead['lecturer_id'] !== null
+            ? 'id:'.$lead['lecturer_id']
+            : 'name:'.Str::lower(Str::squish((string) $lead['name']));
     }
 
     /**

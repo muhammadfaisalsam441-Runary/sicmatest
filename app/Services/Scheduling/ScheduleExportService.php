@@ -725,7 +725,7 @@ class ScheduleExportService
             default => 2,
         };
 
-        $ulangRank = str_contains($nameUpper, 'ULANG') ? 1 : 0;
+        $ulangRank = ClassGroup::isRepeatClass($groupName) ? 1 : 0;
 
         return [0, $year !== null ? -$year : PHP_INT_MAX, $prodiRank, $ulangRank];
     }

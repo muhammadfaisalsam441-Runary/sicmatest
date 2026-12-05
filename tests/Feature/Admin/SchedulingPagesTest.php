@@ -2358,3 +2358,93 @@ test('riwayat revisi mengelompokkan versi, menandai versi aktif, dan menautkan a
 
     $this->get(route('admin.drafts.show', $archived))->assertOk();
 });
+
+test('admin dapat menggabung sesi, menambah peserta, memisah peserta, dan memakai tombol gabung 1-klik di pemeriksaan', function () {
+    $draft = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Draft, 'version_no' => 5]);
+    $reg = ClassGroup::factory()->create(['name' => 'PTIK A 2024', 'study_program' => 'PTIK', 'cohort_year' => 2024]);
+    $repeat = ClassGroup::factory()->create(['name' => 'PTIK U 21', 'study_program' => 'PTIK', 'cohort_year' => 2021]);
+    $extra = ClassGroup::factory()->create(['name' => 'PTIK B 2024', 'study_program' => 'PTIK', 'cohort_year' => 2024]);
+    $lead = Lecturer::factory()->create(['name' => 'Rina Kartika']);
+    $room = Room::factory()->create(['name' => 'AE 107', 'capacity' => 60]);
+
+    $regularSession = ScheduleSession::factory()->for($draft, 'version')->create([
+        'title' => 'Pemrograman Web',
+        'mode' => SessionMode::Offline,
+        'day_of_week' => 1,
+        'start_minute' => 450,
+        'end_minute' => 550,
+        'room_id' => $room->id,
+    ]);
+    $regularSession->participants()->sync([$reg->id]);
+    $regularSession->lecturers()->sync([$lead->id => ['role' => 'lead']]);
+
+    $repeatSession = ScheduleSession::factory()->for($draft, 'version')->unscheduled()->create([
+        'title' => 'Pemrograman Web',
+    ]);
+    $repeatSession->participants()->sync([$repeat->id]);
+    $repeatSession->lecturers()->sync([$lead->id => ['role' => 'lead']]);
+
+    app(ScheduleValidator::class)->validate($draft);
+
+    $this->actingAs($this->admin)
+        ->get(route('admin.drafts.inspect', $draft))
+        ->assertOk()
+        ->assertSee('Saran gabung kelas mengulang')
+        ->assertSee('Gabungkan ke sesi reguler');
+
+    // 1-klik gabung dari halaman pemeriksaan
+    $this->post(route('admin.drafts.sessions.merge', [$draft, $repeatSession]), [
+        'target_session_id' => $regularSession->id,
+        'redirect' => 'inspect',
+    ])->assertRedirect(route('admin.drafts.inspect', [$draft, 'tinjau' => 'kelas']));
+
+    expect(ScheduleSession::query()->find($repeatSession->id))->toBeNull()
+        ->and($regularSession->fresh()->participants->pluck('name')->sort()->values()->all())->toBe(['PTIK A 2024', 'PTIK U 21']);
+
+    // Lencana Gabungan & kontrol edit modal tampil di halaman draf
+    $this->get(route('admin.drafts.show', [$draft, 'sesi' => $regularSession->id]))
+        ->assertOk()
+        ->assertSee('Gabungan')
+        ->assertSee('Peserta & penggabungan sesi', false)
+        ->assertSee('Tambah kelas ikut gabung')
+        ->assertSee('Pisah');
+
+    // Tambah peserta lain ke sesi gabungan
+    $this->post(route('admin.drafts.sessions.attach-participant', [$draft, $regularSession]), [
+        'class_group_id' => $extra->id,
+    ])->assertRedirect();
+
+    expect($regularSession->fresh()->participants->pluck('name')->sort()->values()->all())
+        ->toBe(['PTIK A 2024', 'PTIK B 2024', 'PTIK U 21']);
+
+    // Pisah kelas ekstra membentuk sesi baru belum terjadwal
+    $this->post(route('admin.drafts.sessions.split', [$draft, $regularSession]), [
+        'class_group_id' => $extra->id,
+    ])->assertRedirect();
+
+    $splitSession = $draft->sessions()->whereKeyNot($regularSession->id)->sole();
+    expect($regularSession->fresh()->participants->pluck('name')->sort()->values()->all())->toBe(['PTIK A 2024', 'PTIK U 21'])
+        ->and($splitSession->mode)->toBe(SessionMode::Unscheduled)
+        ->and($splitSession->participants->pluck('name')->all())->toBe(['PTIK B 2024']);
+
+    // Sesi terkunci menolak aksi peserta / gabung dengan toast error
+    $this->post(route('admin.drafts.sessions.lock', [$draft, $regularSession]));
+    $this->from(route('admin.drafts.show', $draft))
+        ->post(route('admin.drafts.sessions.split', [$draft, $regularSession]), [
+            'class_group_id' => $repeat->id,
+        ])->assertSessionHas('error_code', 'SESSION_LOCKED');
+});
+
+test('pengurutan pemilihan kelas menempatkan kelas mengulang U angkatan setelah reguler dan pilihan', function () {
+    ClassGroup::factory()->create(['name' => 'PTIK U 21', 'study_program' => 'PTIK', 'cohort_year' => 2024]);
+    ClassGroup::factory()->create(['name' => 'PTIK Pilihan A 2024', 'study_program' => 'PTIK', 'cohort_year' => 2024]);
+    ClassGroup::factory()->create(['name' => 'PTIK A 2024', 'study_program' => 'PTIK', 'cohort_year' => 2024]);
+
+    $ordered = ClassGroup::query()
+        ->whereIn('name', ['PTIK U 21', 'PTIK Pilihan A 2024', 'PTIK A 2024'])
+        ->orderedForSelection()
+        ->pluck('name')
+        ->all();
+
+    expect($ordered)->toBe(['PTIK A 2024', 'PTIK Pilihan A 2024', 'PTIK U 21']);
+});

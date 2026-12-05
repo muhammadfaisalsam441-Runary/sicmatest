@@ -7,6 +7,7 @@ use App\Enums\LecturerProfileStatus;
 use App\Enums\RoomBlockSource;
 use App\Enums\SessionMode;
 use App\Enums\SessionPhase;
+use App\Models\Academic\ClassGroup;
 use App\Models\Academic\Period;
 use App\Models\Lecturer\Lecturer;
 use App\Models\Lecturer\LecturerAvailability;
@@ -21,6 +22,7 @@ use App\Support\Wita;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Memeriksa draf jadwal dan menyimpan "masalah wajib" (error) serta peringatan ke schedule_issues.
@@ -61,6 +63,7 @@ class ScheduleValidator
             ->merge($this->capacity($version->sessions))
             ->merge($this->unverifiedLecturers($version->sessions))
             ->merge($this->teamSize($version->sessions))
+            ->merge($this->jointSuggestions($version->sessions))
             ->merge($this->lecturerLoad($version))
             ->merge($this->reservationConflicts($version));
 
@@ -213,7 +216,12 @@ class ScheduleValidator
 
                     $sharedClasses = $a->participants->pluck('id')->intersect($b->participants->pluck('id'));
                     foreach ($sharedClasses as $classGroupId) {
-                        $name = $a->participants->firstWhere('id', $classGroupId)->name;
+                        $classGroup = $a->participants->firstWhere('id', $classGroupId);
+                        if ($classGroup !== null && $classGroup->isRepeat()) {
+                            continue;
+                        }
+
+                        $name = $classGroup?->name ?? 'Kelas';
                         $findings->push($this->finding('CLASS_CONFLICT', IssueSeverity::Error, [$a->id, $b->id], "{$name} punya dua sesi pada {$when}."));
                     }
                 }
@@ -284,17 +292,36 @@ class ScheduleValidator
     private function capacity(Collection $sessions): Collection
     {
         $severity = config('sicma.scheduler.capacity_blocks_publish') ? IssueSeverity::Error : IssueSeverity::Warning;
+        $repeatCourseCounts = [];
+
+        foreach ($sessions as $session) {
+            $normalizedTitle = Str::lower(Str::squish($session->title));
+            foreach ($session->participants as $participant) {
+                if ($participant->isRepeat()) {
+                    $repeatCourseCounts[$participant->id][$normalizedTitle] = ($repeatCourseCounts[$participant->id][$normalizedTitle] ?? 0) + 1;
+                }
+            }
+        }
 
         return $sessions
             ->filter(fn (ScheduleSession $session): bool => $session->blocksRoom())
-            ->flatMap(function (ScheduleSession $session) use ($severity): array {
-                $counts = $session->participants->pluck('student_count');
-
-                if ($session->room->capacity === null || $counts->contains(null)) {
+            ->flatMap(function (ScheduleSession $session) use ($severity, $repeatCourseCounts): array {
+                if ($session->room->capacity === null || $session->participants->contains(fn (ClassGroup $participant): bool => $participant->student_count === null)) {
                     return [];
                 }
 
-                $students = $counts->sum();
+                $normalizedTitle = Str::lower(Str::squish($session->title));
+                $students = $session->participants->sum(function (ClassGroup $participant) use ($repeatCourseCounts, $normalizedTitle): int {
+                    $count = (int) $participant->student_count;
+                    if ($participant->isRepeat()) {
+                        $k = $repeatCourseCounts[$participant->id][$normalizedTitle] ?? 1;
+                        if ($k > 1) {
+                            return (int) ceil($count / $k);
+                        }
+                    }
+
+                    return $count;
+                });
 
                 return $students > $session->room->capacity
                     ? [$this->finding('CAPACITY_EXCEEDED', $severity, [$session->id], "{$session->room->name} ({$session->room->capacity} kursi) kurang untuk {$students} mahasiswa: {$this->label($session)}.")]
@@ -426,6 +453,124 @@ class ScheduleValidator
                 );
             })
             ->values();
+    }
+
+    /**
+     * Sarankan penggabungan sesi yang diduga merupakan kuliah bersama (beda ruang/mode atau kelas mengulang).
+     *
+     * @param  Collection<int, ScheduleSession>  $sessions
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function jointSuggestions(Collection $sessions): Collection
+    {
+        $findings = collect();
+
+        $leadIds = fn (ScheduleSession $session): Collection => $session->lecturers
+            ->filter(fn (Lecturer $lecturer): bool => ($lecturer->pivot->role ?? '') === 'lead')
+            ->pluck('id');
+
+        $normalizeTitle = fn (string $title): string => Str::lower(Str::squish($title));
+
+        $timed = $sessions->filter(fn (ScheduleSession $session): bool => $session->mode !== SessionMode::Unscheduled
+            && $session->day_of_week !== null
+            && $session->start_minute !== null
+            && $session->end_minute !== null)->values();
+
+        foreach ($timed->groupBy('day_of_week') as $daySessions) {
+            $ordered = $daySessions->sortBy('start_minute')->values();
+            foreach ($ordered as $i => $a) {
+                $aTitle = $normalizeTitle($a->title);
+                $aLeads = $leadIds($a);
+                if ($aLeads->isEmpty()) {
+                    continue;
+                }
+
+                foreach ($ordered->slice($i + 1) as $b) {
+                    if ($b->start_minute !== $a->start_minute) {
+                        break;
+                    }
+
+                    if (! $this->phasesOverlap($a->phase, $b->phase)) {
+                        continue;
+                    }
+
+                    if ($normalizeTitle($b->title) !== $aTitle) {
+                        continue;
+                    }
+
+                    if ($a->mode === $b->mode && $a->room_id === $b->room_id) {
+                        continue;
+                    }
+
+                    if ($aLeads->intersect($leadIds($b))->isEmpty()) {
+                        continue;
+                    }
+
+                    $aRepeatOnly = $a->participants->isNotEmpty() && $a->participants->every(fn (ClassGroup $group): bool => $group->isRepeat());
+                    $bHasRegular = $b->participants->contains(fn (ClassGroup $group): bool => ! $group->isRepeat());
+                    $bRepeatOnly = $b->participants->isNotEmpty() && $b->participants->every(fn (ClassGroup $group): bool => $group->isRepeat());
+                    $aHasRegular = $a->participants->contains(fn (ClassGroup $group): bool => ! $group->isRepeat());
+
+                    [$source, $target] = ($bRepeatOnly && $aHasRegular && ! $aRepeatOnly)
+                        ? [$b, $a]
+                        : [$a, $b];
+
+                    $findings->push($this->finding(
+                        'JOINT_CANDIDATE',
+                        IssueSeverity::Warning,
+                        [$source->id, $target->id],
+                        "{$this->label($source)} dan {$this->label($target)} memiliki hari, jam mulai, mata kuliah, dan dosen pengampu yang sama tetapi berbeda ruang/mode — periksa apakah perlu digabung.",
+                    ));
+                }
+            }
+        }
+
+        $regularTimed = $timed->filter(fn (ScheduleSession $session): bool => $session->participants
+            ->contains(fn (ClassGroup $group): bool => ! $group->isRepeat()))->values();
+
+        foreach ($sessions as $repeatSession) {
+            if ($repeatSession->participants->isEmpty() || ! $repeatSession->participants->every(fn (ClassGroup $group): bool => $group->isRepeat())) {
+                continue;
+            }
+
+            $isUnscheduled = $repeatSession->mode === SessionMode::Unscheduled
+                || $repeatSession->day_of_week === null
+                || $repeatSession->start_minute === null;
+
+            if (! $isUnscheduled && $repeatSession->end_minute === null) {
+                continue;
+            }
+
+            $repeatTitle = $normalizeTitle($repeatSession->title);
+            $repeatLeads = $leadIds($repeatSession);
+
+            $regularSession = $regularTimed->first(function (ScheduleSession $candidate) use ($repeatSession, $repeatTitle, $repeatLeads, $normalizeTitle, $leadIds): bool {
+                if ($candidate->id === $repeatSession->id) {
+                    return false;
+                }
+
+                if ($normalizeTitle($candidate->title) !== $repeatTitle) {
+                    return false;
+                }
+
+                if ($repeatLeads->isNotEmpty() && $repeatLeads->intersect($leadIds($candidate))->isEmpty()) {
+                    return false;
+                }
+
+                return true;
+            });
+
+            if ($regularSession !== null) {
+                $findings->push($this->finding(
+                    'REPEAT_MERGE_SUGGESTION',
+                    IssueSeverity::Warning,
+                    [$repeatSession->id, $regularSession->id],
+                    "{$this->label($repeatSession)} dapat digabung dengan sesi reguler {$this->label($regularSession)}.",
+                ));
+            }
+        }
+
+        return $findings;
     }
 
     private function isLeaderDuring(Lecturer $lecturer, CarbonImmutable $from, CarbonImmutable $to): bool

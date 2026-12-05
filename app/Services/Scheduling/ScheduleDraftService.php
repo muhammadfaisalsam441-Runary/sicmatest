@@ -8,6 +8,7 @@ use App\Enums\ScheduleVersionStatus;
 use App\Enums\SessionMode;
 use App\Enums\SessionPhase;
 use App\Exceptions\DomainException;
+use App\Models\Academic\ClassGroup;
 use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
 use App\Models\Lecturer\TeachingAssignment;
@@ -19,6 +20,7 @@ use App\Services\Account\AuditLogger;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Draf jadwal: buat revisi dari versi resmi, ubah penempatan sesi, kunci sesi, cari ruang alternatif.
@@ -281,6 +283,241 @@ class ScheduleDraftService
         $session->version->increment('lock_version');
 
         return $session;
+    }
+
+    /**
+     * Gabungkan sesi sumber ke sesi target pada draf yang sama, lalu hapus sesi sumber.
+     */
+    public function mergeSessions(ScheduleSession $source, ScheduleSession $target, ?string $note = null): ScheduleSession
+    {
+        $source->loadMissing(['version', 'participants', 'lecturers']);
+        $target->loadMissing(['version', 'participants', 'lecturers']);
+
+        if ($source->schedule_version_id !== $target->schedule_version_id) {
+            throw new DomainException('VERSION_CONFLICT', 'Kedua sesi harus berada pada draf yang sama.');
+        }
+
+        if ($source->id === $target->id) {
+            throw new DomainException('DATA_INCOMPLETE', 'Pilih sesi tujuan yang berbeda untuk penggabungan.');
+        }
+
+        $this->assertDraft($target->version);
+
+        if ($source->is_locked || $target->is_locked) {
+            throw new DomainException('SESSION_LOCKED', 'Sesi yang terkunci tidak dapat digabung. Buka kunci terlebih dahulu.');
+        }
+
+        DB::transaction(function () use ($source, $target, $note): void {
+            $before = [
+                'source_session_id' => $source->id,
+                'source_title' => $source->title,
+                'source_participants' => $source->participants->pluck('name')->values()->all(),
+                'target_participants' => $target->participants->pluck('name')->values()->all(),
+            ];
+
+            $target->participants()->syncWithoutDetaching($source->participants->modelKeys());
+
+            if ($target->lecturers->isEmpty() && $source->lecturers->isNotEmpty()) {
+                $target->lecturers()->sync(
+                    $source->lecturers->mapWithKeys(fn ($lecturer): array => [
+                        $lecturer->id => ['role' => $lecturer->pivot->role],
+                    ])->all(),
+                );
+            }
+
+            if ($source->mode !== SessionMode::Unscheduled
+                && $target->mode !== SessionMode::Unscheduled
+                && $source->day_of_week !== null
+                && $source->day_of_week === $target->day_of_week
+                && $source->start_minute !== null
+                && $source->start_minute === $target->start_minute
+                && $source->end_minute !== null
+                && ($target->end_minute === null || $source->end_minute > $target->end_minute)) {
+                $target->end_minute = $source->end_minute;
+                $target->save();
+            }
+
+            $source->delete();
+            $target->version->increment('lock_version');
+
+            $this->audit->log(
+                'schedule.session_merged',
+                $target,
+                $before,
+                [
+                    'target_session_id' => $target->id,
+                    'participants' => $target->participants()->pluck('name')->values()->all(),
+                ],
+                $note,
+            );
+        });
+
+        $this->validator->validate($target->version->fresh());
+
+        return $target->fresh(['participants', 'lecturers', 'room', 'courseOffering.course']);
+    }
+
+    /**
+     * Tambahkan kelas peserta ke sesi draf (untuk kuliah bersama / kelas mengulang).
+     */
+    public function attachParticipant(ScheduleSession $session, ClassGroup $participant, ?string $note = null): ScheduleSession
+    {
+        $session->loadMissing(['version', 'participants']);
+        $this->assertDraft($session->version);
+
+        if ($session->is_locked) {
+            throw new DomainException('SESSION_LOCKED', 'Sesi ini dikunci. Buka kunci dulu sebelum mengubah peserta.');
+        }
+
+        DB::transaction(function () use ($session, $participant, $note): void {
+            $before = ['participants' => $session->participants->pluck('name')->values()->all()];
+
+            $session->participants()->syncWithoutDetaching([$participant->id]);
+            $session->version->increment('lock_version');
+
+            $this->audit->log(
+                'schedule.participant_attached',
+                $session,
+                $before,
+                [
+                    'participant_id' => $participant->id,
+                    'participant_name' => $participant->name,
+                    'participants' => $session->participants()->pluck('name')->values()->all(),
+                ],
+                $note,
+            );
+        });
+
+        $this->validator->validate($session->version->fresh());
+
+        return $session->fresh(['participants', 'lecturers', 'room', 'courseOffering.course']);
+    }
+
+    /**
+     * Pisahkan satu kelas peserta dari sesi gabungan; buat sesi belum terjadwal terpisah bila kelas belum punya sesi dengan MK sama.
+     */
+    public function splitParticipant(ScheduleSession $session, ClassGroup $participant, ?string $note = null): ?ScheduleSession
+    {
+        $session->loadMissing(['version', 'participants', 'lecturers', 'courseOffering']);
+        $this->assertDraft($session->version);
+
+        if ($session->is_locked) {
+            throw new DomainException('SESSION_LOCKED', 'Sesi ini dikunci. Buka kunci dulu sebelum memisah peserta.');
+        }
+
+        if ($session->participants->count() <= 1) {
+            throw new DomainException('DATA_INCOMPLETE', 'Sesi hanya memiliki satu peserta sehingga tidak dapat dipisah.');
+        }
+
+        if (! $session->participants->contains('id', $participant->id)) {
+            throw new DomainException('DATA_INCOMPLETE', 'Kelas tersebut tidak terdaftar sebagai peserta pada sesi ini.');
+        }
+
+        $created = DB::transaction(function () use ($session, $participant, $note): ?ScheduleSession {
+            $session->participants()->detach($participant->id);
+
+            $normalizedTitle = Str::lower(Str::squish($session->title));
+            $alreadyInOtherSession = $session->version->sessions()
+                ->whereKeyNot($session->id)
+                ->whereHas('participants', fn ($query) => $query->whereKey($participant->id))
+                ->get(['id', 'title'])
+                ->contains(fn (ScheduleSession $other): bool => Str::lower(Str::squish($other->title)) === $normalizedTitle);
+
+            $created = null;
+            if (! $alreadyInOtherSession) {
+                $offeringId = $session->course_offering_id;
+                if ($session->courseOffering?->course_id !== null) {
+                    $matchingOffering = CourseOffering::query()
+                        ->where('period_id', $session->version->period_id)
+                        ->where('course_id', $session->courseOffering->course_id)
+                        ->where('class_group_id', $participant->id)
+                        ->first();
+                    if ($matchingOffering !== null) {
+                        $offeringId = $matchingOffering->id;
+                    }
+                }
+
+                $created = $session->version->sessions()->create([
+                    'course_offering_id' => $offeringId,
+                    'title' => $session->title,
+                    'mode' => SessionMode::Unscheduled,
+                    'day_of_week' => null,
+                    'start_minute' => null,
+                    'end_minute' => null,
+                    'room_id' => null,
+                    'phase' => $session->phase,
+                    'source_file' => $session->source_file,
+                    'source_row' => $session->source_row,
+                    'source_raw' => $session->source_raw,
+                ]);
+
+                $created->participants()->sync([$participant->id]);
+
+                if ($session->lecturers->isNotEmpty()) {
+                    $created->lecturers()->sync(
+                        $session->lecturers->mapWithKeys(fn ($lecturer): array => [
+                            $lecturer->id => ['role' => $lecturer->pivot->role],
+                        ])->all(),
+                    );
+                }
+            }
+
+            $session->version->increment('lock_version');
+
+            $this->audit->log(
+                'schedule.session_split',
+                $session,
+                ['detached_participant' => $participant->name],
+                [
+                    'created_session_id' => $created?->id,
+                    'remaining_participants' => $session->participants()->pluck('name')->values()->all(),
+                ],
+                $note,
+            );
+
+            return $created;
+        });
+
+        $this->validator->validate($session->version->fresh());
+
+        return $created;
+    }
+
+    /**
+     * Sesi tidak terkunci pada draf yang sama yang dapat menjadi tujuan penggabungan.
+     *
+     * @return Collection<int, ScheduleSession>
+     */
+    public function mergeCandidates(ScheduleSession $session): Collection
+    {
+        $session->loadMissing(['lecturers']);
+        $normalizedTitle = Str::lower(Str::squish($session->title));
+        $leadIds = $session->lecturers
+            ->filter(fn ($lecturer): bool => ($lecturer->pivot->role ?? '') === 'lead')
+            ->pluck('id');
+
+        return ScheduleSession::query()
+            ->where('schedule_version_id', $session->schedule_version_id)
+            ->whereKeyNot($session->id)
+            ->where('is_locked', false)
+            ->with(['participants', 'lecturers', 'room'])
+            ->get()
+            ->sortBy(function (ScheduleSession $candidate) use ($normalizedTitle, $leadIds): array {
+                $sameTitle = Str::lower(Str::squish($candidate->title)) === $normalizedTitle;
+                $candidateLeads = $candidate->lecturers
+                    ->filter(fn ($lecturer): bool => ($lecturer->pivot->role ?? '') === 'lead')
+                    ->pluck('id');
+                $sharedLead = $leadIds->isNotEmpty() && $leadIds->intersect($candidateLeads)->isNotEmpty();
+
+                $tier = match (true) {
+                    $sameTitle && $sharedLead => 0,
+                    $sameTitle => 1,
+                    default => 2,
+                };
+
+                return [$tier, Str::lower($candidate->title), $candidate->day_of_week ?? 99, $candidate->start_minute ?? 9999, $candidate->id];
+            })
+            ->values();
     }
 
     /**

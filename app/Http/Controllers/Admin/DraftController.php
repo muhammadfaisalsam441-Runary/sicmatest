@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\ScheduleSource;
 use App\Enums\ScheduleVersionStatus;
 use App\Enums\SessionMode;
+use App\Exceptions\DomainException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\PublishScheduleRequest;
 use App\Http\Requests\Admin\UpdateSessionRequest;
+use App\Models\Academic\ClassGroup;
 use App\Models\Academic\Period;
 use App\Models\Room\Room;
 use App\Models\Scheduling\ScheduleSession;
@@ -169,6 +171,14 @@ class DraftController extends Controller
             'problemSessionIds' => $problemSessionIds,
             'editing' => $editing,
             'alternatives' => $editing ? $drafts->alternativeRooms($editing) : collect(),
+            'mergeCandidates' => $editing ? $drafts->mergeCandidates($editing) : collect(),
+            'attachableClasses' => $editing
+                ? ClassGroup::query()
+                    ->where('is_active', true)
+                    ->whereNotIn('id', $editing->participants->modelKeys())
+                    ->orderedForSelection()
+                    ->get()
+                : collect(),
             'rooms' => Room::query()->where('is_active', true)->get()->sortBy('name', SORT_NATURAL)->pluck('name', 'id'),
             'counts' => [
                 'total' => $sessions->count(),
@@ -286,6 +296,91 @@ class DraftController extends Controller
         $session = $drafts->toggleLock($session);
 
         return back()->with('toast', ['type' => 'success', 'title' => $session->is_locked ? 'Sesi dikunci' : 'Kunci sesi dibuka']);
+    }
+
+    public function mergeSession(Request $request, ScheduleVersion $version, ScheduleSession $session, ScheduleDraftService $drafts): RedirectResponse
+    {
+        $validated = $request->validate([
+            'target_session_id' => ['required', 'integer', 'exists:schedule_sessions,id'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $target = $version->sessions()->whereKey((int) $validated['target_session_id'])->firstOrFail();
+
+        try {
+            $merged = $drafts->mergeSessions($session, $target, $validated['note'] ?? null);
+        } catch (DomainException $exception) {
+            return $this->domainErrorRedirect($exception);
+        }
+
+        $routeName = $request->input('redirect') === 'inspect' ? 'admin.drafts.inspect' : 'admin.drafts.show';
+        $params = $routeName === 'admin.drafts.inspect'
+            ? [$version, 'tinjau' => $request->query('tinjau', 'kelas')]
+            : [$version, 'tinjau' => $request->query('tinjau', 'kelas'), 'sesi' => $merged->id];
+
+        return to_route($routeName, $params)->with('toast', [
+            'type' => 'success',
+            'title' => 'Sesi digabung ke draf v'.$version->version_no,
+            'message' => 'Peserta sekarang: '.$merged->participants->pluck('name')->implode(' + ').'.',
+        ]);
+    }
+
+    public function attachParticipant(Request $request, ScheduleVersion $version, ScheduleSession $session, ScheduleDraftService $drafts): RedirectResponse
+    {
+        $validated = $request->validate([
+            'class_group_id' => ['required', 'integer', 'exists:class_groups,id'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $participant = ClassGroup::query()->findOrFail((int) $validated['class_group_id']);
+
+        try {
+            $updated = $drafts->attachParticipant($session, $participant, $validated['note'] ?? null);
+        } catch (DomainException $exception) {
+            return $this->domainErrorRedirect($exception);
+        }
+
+        return to_route('admin.drafts.show', [$version, 'tinjau' => $request->query('tinjau', 'kelas'), 'sesi' => $updated->id])->with('toast', [
+            'type' => 'success',
+            'title' => "{$participant->name} ditambahkan ke sesi",
+            'message' => 'Peserta sekarang: '.$updated->participants->pluck('name')->implode(' + ').'.',
+        ]);
+    }
+
+    public function splitSession(Request $request, ScheduleVersion $version, ScheduleSession $session, ScheduleDraftService $drafts): RedirectResponse
+    {
+        $validated = $request->validate([
+            'class_group_id' => ['required', 'integer', 'exists:class_groups,id'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $participant = ClassGroup::query()->findOrFail((int) $validated['class_group_id']);
+
+        try {
+            $created = $drafts->splitParticipant($session, $participant, $validated['note'] ?? null);
+        } catch (DomainException $exception) {
+            return $this->domainErrorRedirect($exception);
+        }
+
+        return to_route('admin.drafts.show', [$version, 'tinjau' => $request->query('tinjau', 'kelas'), 'sesi' => $session->id])->with('toast', [
+            'type' => 'success',
+            'title' => "{$participant->name} dipisah dari sesi",
+            'message' => $created !== null
+                ? 'Sesi belum terjadwal baru dibuat untuk kelas yang dipisah.'
+                : 'Kelas tersebut sudah memiliki sesi lain dengan mata kuliah yang sama.',
+        ]);
+    }
+
+    private function domainErrorRedirect(DomainException $exception): RedirectResponse
+    {
+        return back()
+            ->with('error', $exception->getMessage())
+            ->with('error_code', $exception->errorCode)
+            ->with('toast', [
+                'type' => 'error',
+                'title' => 'Aksi tidak dapat diproses',
+                'message' => $exception->getMessage(),
+            ]);
     }
 
     public function validateDraft(ScheduleVersion $version, ScheduleValidator $validator): RedirectResponse

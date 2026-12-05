@@ -27,6 +27,7 @@ class SolverPayloadValidator
         $busy = [];
         $seen = [];
         $fixed = $input['fixed'] ?? [];
+        $repeatClasses = $input['repeat_classes'] ?? [];
         $assignedIds = array_column($assignments, 'id');
 
         foreach ($sessions as $id => $session) {
@@ -37,7 +38,7 @@ class SolverPayloadValidator
         }
 
         foreach ($fixed as $row) {
-            foreach ($solver->resources($row, $row['room']) as $resource) {
+            foreach ($solver->resources($row, $row['room'], $repeatClasses) as $resource) {
                 $busy[$resource][$row['day']][] = [$row['start'], $row['end']];
             }
         }
@@ -66,7 +67,7 @@ class SolverPayloadValidator
                 return false;
             }
 
-            foreach ($solver->resources($session, $room) as $resource) {
+            foreach ($solver->resources($session, $room, $repeatClasses) as $resource) {
                 foreach ($busy[$resource][$row['day']] ?? [] as [$start, $end]) {
                     if ($row['start_minute'] < $end && $start < $row['end_minute']) {
                         return false;
@@ -107,7 +108,7 @@ class SolverPayloadValidator
             }
         }
 
-        foreach (['fixed', 'rooms', 'leaders', 'availability', 'unavailable', 'room_blocks', 'friday_break'] as $key) {
+        foreach (['fixed', 'rooms', 'leaders', 'repeat_classes', 'availability', 'unavailable', 'room_blocks', 'friday_break'] as $key) {
             if (isset($input[$key]) && ! is_array($input[$key])) {
                 return false;
             }
@@ -118,7 +119,8 @@ class SolverPayloadValidator
         }
 
         if (! $this->ids($input['days']) || array_any($input['days'], fn (int $day): bool => $day > 7)
-            || ! $this->ids($input['leaders'] ?? [])) {
+            || ! $this->ids($input['leaders'] ?? [])
+            || ! $this->ids($input['repeat_classes'] ?? [])) {
             return false;
         }
 
@@ -131,7 +133,8 @@ class SolverPayloadValidator
         $roomIds = [];
         foreach ($input['rooms'] ?? [] as $room) {
             if (! is_array($room) || ! $this->ids([$room['id'] ?? null]) || isset($roomIds[$room['id']])
-                || ! array_key_exists('capacity', $room) || ($room['capacity'] !== null && (! is_int($room['capacity']) || $room['capacity'] < 0))) {
+                || ! array_key_exists('capacity', $room) || ($room['capacity'] !== null && (! is_int($room['capacity']) || $room['capacity'] < 0))
+                || (isset($room['type']) && ! in_array($room['type'], ['classroom', 'lab', 'workshop', 'other'], true))) {
                 return false;
             }
             $roomIds[$room['id']] = true;
@@ -143,7 +146,8 @@ class SolverPayloadValidator
                 || ! is_int($session['duration'] ?? null) || $session['duration'] <= 0 || $session['duration'] > 1440
                 || ! in_array($session['mode'] ?? null, ['online', 'offline'], true) || ! $this->validResources($session)
                 || (isset($session['students']) && (! is_int($session['students']) || $session['students'] < 0))
-                || (isset($session['cohort_profile']) && ! in_array($session['cohort_profile'], ['maba', 'ulang_senior', 'reguler'], true))) {
+                || (isset($session['cohort_profile']) && ! in_array($session['cohort_profile'], ['maba', 'ulang_senior', 'reguler'], true))
+                || (isset($session['preferred_room_type']) && ! in_array($session['preferred_room_type'], ['classroom', 'lab'], true))) {
                 return false;
             }
 

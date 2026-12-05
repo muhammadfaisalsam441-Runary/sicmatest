@@ -1,0 +1,93 @@
+code,name,sks,curriculum,study_program,semester,track
+21B33C201,Pancasila,2,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B33C202,Perkembangan Peserta Didik,2,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B33C203,Belajar dan Pembelajaran,2,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B33C204,Matematika Diskrit,2,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B33C205,Basis Data,3,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B33C206,Komunikasi Data,2,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B33C207,Komputer Grafis,2,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B33C208,Elektronika Analog dan Digital,2,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B33C209,Sistem Operasi,3,2021,Pendidikan Teknik Informatika dan Komputer,2,regular
+21B01C201,Arsitektur & Organisasi Komputer,3,2021,Teknik Komputer,2,regular
+21B01C202,Aljabar Linear II,3,2021,Teknik Komputer,2,regular
+21B01C203,Pendidikan Kewarganegaraan,2,2021,Teknik Komputer,2,regular
+21B01C204,Struktur Data + Lab,4,2021,Teknik Komputer,2,regular
+21B01C205,Pendidikan Agama,2,2021,Teknik Komputer,2,regular
+21B01C206,Basis Data + Lab,4,2021,Teknik Komputer,2,regular
+21B01C207,Sistem Operasi,3,2021,Teknik Komputer,2,regular
+21B01C208,Jaringan Komputer + Lab,4,2021,Teknik Komputer,2,regular
+21B33C401,Evaluasi Pembelajaran,3,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B33C402,Rekayasa Perangkat Lunak,2,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B33C403,Analisa Desain Sistem Informasi,3,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B33C404,Pemrograman Berorientasi Objek,3,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B33C405,Pemrograman Perangkat Mobile,3,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B33C406,Teori Bahasa dan Otomata,2,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B33C407,Pengolahan Citra Digital,2,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B33C408,Teknologi Multimedia,2,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B33C409,Sistem Mikroprosessor,2,2021,Pendidikan Teknik Informatika dan Komputer,4,regular
+21B01C401,Etika Profesi,2,2021,Teknik Komputer,4,regular
+21B01C404,Keamanan Informasi,3,2021,Teknik Komputer,4,regular
+21B01C405,IoT,3,2021,Teknik Komputer,4,regular
+21B01C406,Rekayasa Perangkat Lunak,3,2021,Teknik Komputer,4,regular
+21B01C407,Pemrograman Mobile,3,2021,Teknik Komputer,4,regular
+21B01C408,Logika Fuzzy,2,2021,Teknik Komputer,4,regular
+21B33C603,E-Learning,3,2021,Pendidikan Teknik Informatika dan Komputer,6,regular
+21B33C608,Desain dan Analisis Berorientasi Objek*,3,2021,Pendidikan Teknik Informatika dan Komputer,6,pilihan
+21B33C609,Keamanan Jaringan**,3,2021,Pendidikan Teknik Informatika dan Komputer,6,pilihan
+21B33C610,Proyek Animasi***,3,2021,Pendidikan Teknik Informatika dan Komputer,6,pilihan
+21B33C611,Computer Vision****,2,2021,Pendidikan Teknik Informatika dan Komputer,6,pilihan
+21B33C612,Machine Learning****,3,2021,Pendidikan Teknik Informatika dan Komputer,6,pilihan
+21B33C613,Computer Numerical Control****,3,2021,Pendidikan Teknik Informatika dan Komputer,6,pilihan
+21B01C602,Sistem Telemetry,3,2021,Teknik Komputer,6,es
+21B01C603,Sistem Antena,3,2021,Teknik Komputer,6,es
+21B01C605,Pengujian dan Keterujian Sistem Digital + Lab,4,2021,Teknik Komputer,6,es
+21B01C606,Perpasif Komputing,2,2021,Teknik Komputer,6,es
+21B01C607,Sistem Pengenalan Pola,3,2021,Teknik Komputer,6,sc
+21B01C610,Machine Learning,3,2021,Teknik Komputer,6,sc
+21B01C612,Sistem Pakar,2,2021,Teknik Komputer,6,sc
+21B01C613,Forensik Digital,3,2021,Teknik Komputer,6,jdf
+21B01C614,Teknologi Virtualisasi dan Cloud,3,2021,Teknik Komputer,6,jdf
+21B01C616,Keamanan Website dan Basis Data,3,2021,Teknik Komputer,6,jdf
+21B01C618,Analisis Sistem Komputer dan Jaringan,2,2021,Teknik Komputer,6,jdf
+21B01C619,Sistem Adaptif,3,2021,Teknik Komputer,6,pilihan
+21B01C620,Manajemen Industri Teknologi Informasi,2,2021,Teknik Komputer,6,pilihan
+21B01C621,Desain Jaringan Enterprise,2,2021,Teknik Komputer,6,pilihan
+21B01C622,Penetration Testing,3,2021,Teknik Komputer,6,pilihan
+21B01C623,Analisis Desain Sistem Informasi,3,2021,Teknik Komputer,6,pilihan
+21B01C624,Pencitraan Biomedika,3,2021,Teknik Komputer,6,pilihan
+21B01C625,Teknik Manufaktur Elektronik,3,2021,Teknik Komputer,6,pilihan
+21B01C627,Blockchain,3,2021,Teknik Komputer,6,pilihan
+21B01C628,Analitik Data,3,2021,Teknik Komputer,6,pilihan
+14B33C207,Basis Data,2,2014,Pendidikan Teknik Informatika dan Komputer,2,regular
+14B33C310,Belajar dan Pembelajaran,3,2014,Pendidikan Teknik Informatika dan Komputer,3,regular
+14B33C402,Perencanaan Pembelajaran,2,2014,Pendidikan Teknik Informatika dan Komputer,4,regular
+14B33C403,Sistem Operasi Berbasis Jaringan,3,2014,Pendidikan Teknik Informatika dan Komputer,4,regular
+14B33C410,Teori Bahasa dan Otomata,2,2014,Pendidikan Teknik Informatika dan Komputer,4,regular
+14B33C501,Pemrograman Web,3,2014,Pendidikan Teknik Informatika dan Komputer,5,regular
+14B33C522,Videography***,3,2014,Pendidikan Teknik Informatika dan Komputer,5,pilihan
+14B33C621,Topik Khusus Animasi,2,2014,Pendidikan Teknik Informatika dan Komputer,6,pilihan
+18B01C302,Arsitektur & Organisasi Komputer,3,2018,Teknik Komputer,3,regular
+18B01C303,Wirausaha Digital,3,2018,Teknik Komputer,3,regular
+18B01C304,Matematika Diskrit,3,2018,Teknik Komputer,3,regular
+18B01C405,Pemrosesan Sinyal,3,2018,Teknik Komputer,4,regular
+18B01C406,Jaringan Komputer,3,2018,Teknik Komputer,4,regular
+18B01C521,Tata Kelola IT,2,2018,Teknik Komputer,5,pilihan
+18B01C606,Pervasive Computing,3,2018,Teknik Komputer,6,es
+18B01C607,Sistem Pengenalan Pola,3,2018,Teknik Komputer,6,sc
+18B01C608,Internet of Things,4,2018,Teknik Komputer,6,es
+18B01C609,Bioinformatika,3,2018,Teknik Komputer,6,sc
+18B01C610,Big Data,3,2018,Teknik Komputer,6,sc
+18B01C611,Deep Learning,3,2018,Teknik Komputer,6,sc
+18B01C616,Manajemen Industri Teknologi Informasi,2,2018,Teknik Komputer,6,pilihan
+18B01C618,Proyek Jaringan dan Keamanan,3,2018,Teknik Komputer,6,jdf
+18B01C621,Analisis Sistem Komputer dan Jaringan,2,2018,Teknik Komputer,6,jdf
+18B01C622,Penetration Testing,3,2018,Teknik Komputer,6,pilihan
+18B01C623,Analisis Desain Sistem Informasi,3,2018,Teknik Komputer,6,pilihan
+21B01C601,Information Teori and Decoding,2,2021,Teknik Komputer,6,es
+21B01C604,Perancangan VLSI,3,2021,Teknik Komputer,6,es
+21B01C608,Natural Language Processing,2,2021,Teknik Komputer,6,sc
+21B01C609,Big Data,3,2021,Teknik Komputer,6,sc
+21B01C611,Computer Vision,3,2021,Teknik Komputer,6,sc
+21B01C615,Keamanan Jaringan,3,2021,Teknik Komputer,6,jdf
+21B01C617,Proyek Jaringan dan Keamanan,2,2021,Teknik Komputer,6,jdf
+21B33C614,Proses Digital dan Simulasi Digital,2,2021,Pendidikan Teknik Informatika dan Komputer,6,pilihan

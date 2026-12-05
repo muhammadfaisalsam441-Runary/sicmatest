@@ -176,15 +176,17 @@ class AcademicSeeder extends Seeder
                     $track = 'regular';
                 }
 
-                Course::create([
-                    'code' => $row['course_code'],
-                    'name' => $row['course_name'],
-                    'sks' => $row['sks'],
-                    'curriculum' => $curriculum,
-                    'study_program' => $studyProgram,
-                    'semester' => $semester,
-                    'track' => $track,
-                ]);
+                Course::query()->firstOrCreate(
+                    ['code' => $row['course_code']],
+                    [
+                        'name' => $row['course_name'],
+                        'sks' => $row['sks'],
+                        'curriculum' => $curriculum,
+                        'study_program' => $studyProgram,
+                        'semester' => $semester,
+                        'track' => $track,
+                    ],
+                );
             });
     }
 

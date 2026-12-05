@@ -37,7 +37,10 @@ test('seeder memuat kelas, mata kuliah, dan dosen dari jadwal sumber', function 
 
     expect(ClassGroup::query()->count())->toBe(52)
         ->and(ClassGroup::query()->where('code', 'TEKOM-C-2025')->value('name'))->toBe('TEKOM C 2025')
-        ->and(Course::query()->count())->toBe(103)
+        ->and(Course::query()->count())->toBe(187)
+        ->and(Course::query()->where('semester', 2)->count())->toBe(19)
+        ->and(Course::query()->where('semester', 4)->count())->toBe(25)
+        ->and(Course::query()->where('semester', 6)->count())->toBe(54)
         ->and(Lecturer::query()->count())->toBe(107)
         ->and(Lecturer::query()->where('name', 'like', 'Alifya NFH%')->count())->toBe(1)
         ->and($head->leadershipTerms()->value('position'))->toBe('Ketua Jurusan');
@@ -74,7 +77,7 @@ test('jadwal resmi tidak menjadwalkan Ketua Jurusan pada hari Kamis', function (
         ->count())->toBe(0);
 });
 
-test('draf v2 memuat dua bentrok dari sumber dan dua masalah simulasi', function () {
+test('draf v2 memuat bentrok dosen dari sumber (kelas mengulang direlaksasi) dan dua masalah simulasi', function () {
     $this->seed(DatabaseSeeder::class);
 
     $draft = ScheduleVersion::query()->where('status', ScheduleVersionStatus::Draft)->sole();
@@ -82,7 +85,7 @@ test('draf v2 memuat dua bentrok dari sumber dan dua masalah simulasi', function
     expect($draft->version_no)->toBe(2)
         ->and($draft->roomBlocks()->count())->toBe(0)
         ->and(ScheduleIssue::query()->whereBelongsTo($draft, 'version')->blocking()->pluck('code')->sort()->values()->all())
-        ->toBe(['CLASS_CONFLICT', 'LEADERSHIP_THURSDAY', 'LECTURER_CONFLICT', 'SESSION_WITHOUT_TIME']);
+        ->toBe(['LEADERSHIP_THURSDAY', 'LECTURER_CONFLICT', 'SESSION_WITHOUT_TIME']);
 });
 
 test('seeder demo membuat akun Keti dengan semua status pengajuan', function () {

@@ -19,6 +19,7 @@ class DatabaseSeeder extends Seeder
         $this->call([
             RoomSeeder::class,
             AcademicSeeder::class,
+            GenapCourseCatalogSeeder::class,
             LecturerRosterSeeder::class,
             AccountSeeder::class,
             ScheduleSeeder::class,

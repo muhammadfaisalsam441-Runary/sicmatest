@@ -12,6 +12,8 @@ use App\Models\Lecturer\Lecturer;
 use App\Models\Lecturer\TeachingAssignment;
 use App\Models\User\User;
 use App\Services\Academic\OfferingGeneratorService;
+use Database\Seeders\AcademicSeeder;
+use Database\Seeders\GenapCourseCatalogSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -380,5 +382,61 @@ class OfferingAutomationTest extends TestCase
 
         expect($oldPeriod->fresh()->is_active)->toBeTrue()
             ->and($newPeriod->fresh()->is_active)->toBeFalse();
+    }
+
+    public function test_genap_course_catalog_seeder_loads_187_unique_courses_and_enables_genap_offering_generation(): void
+    {
+        $this->seed([AcademicSeeder::class, GenapCourseCatalogSeeder::class]);
+
+        expect(Course::query()->count())->toBe(187)
+            ->and(Course::query()->distinct('code')->count('code'))->toBe(187);
+
+        // Menjalankan seeder ulang bersifat idempoten dan tidak menggandakan data.
+        $this->seed(GenapCourseCatalogSeeder::class);
+        expect(Course::query()->count())->toBe(187);
+
+        // 8 MK Semester 6 yang di Ganjil hanya ada di kelas mengulang kini memiliki track yang benar.
+        expect(Course::query()->whereIn('code', ['21B01C601', '21B01C604'])->pluck('track')->unique()->all())->toBe(['es'])
+            ->and(Course::query()->whereIn('code', ['21B01C608', '21B01C609', '21B01C611'])->pluck('track')->unique()->all())->toBe(['sc'])
+            ->and(Course::query()->whereIn('code', ['21B01C615', '21B01C617'])->pluck('track')->unique()->all())->toBe(['jdf'])
+            ->and(Course::query()->where('code', '21B33C614')->value('track'))->toBe('pilihan');
+
+        $genapPeriod = Period::factory()->create([
+            'name' => 'Genap 2026/2027',
+            'start_date' => '2027-02-01',
+            'end_date' => '2027-06-30',
+            'is_active' => false,
+        ]);
+
+        $preview = app(OfferingGeneratorService::class)->previewFromCurriculum($genapPeriod);
+
+        expect($preview['target_semesters'])->toBe([2, 4, 6])
+            ->and($preview['new_count'])->toBeGreaterThan(0);
+
+        $buckets = collect($preview['by_semester'])
+            ->mapWithKeys(fn (array $row): array => [$row['semester'].'|'.$row['prodi'] => $row])
+            ->all();
+
+        expect($buckets)->toHaveKeys([
+            '2|Pendidikan Teknik Informatika dan Komputer',
+            '2|Teknik Komputer',
+            '4|Pendidikan Teknik Informatika dan Komputer',
+            '4|Teknik Komputer',
+            '6|Pendidikan Teknik Informatika dan Komputer',
+            '6|Teknik Komputer',
+        ]);
+
+        // Pastikan kelas reguler tidak mendapat MK Kur. 2014/2018 dan konsentrasi TEKOM tidak bercampur.
+        $legacyCourseIds = Course::query()->whereIn('curriculum', ['2014', '2018'])->pluck('id')->all();
+        $tekomEsClass = ClassGroup::query()->where('name', 'TEKOM ES-A 2024')->firstOrFail();
+        $tekomEsCourseIds = collect($preview['pairs'])
+            ->where('class_group_id', $tekomEsClass->id)
+            ->pluck('course_id')
+            ->all();
+        $tekomEsCourses = Course::query()->whereIn('id', $tekomEsCourseIds)->get();
+
+        expect(collect($preview['pairs'])->whereIn('course_id', $legacyCourseIds)->count())->toBe(0)
+            ->and($tekomEsCourses->where('track', 'es')->count())->toBe(6)
+            ->and($tekomEsCourses->whereIn('track', ['sc', 'jdf', 'pilihan'])->count())->toBe(0);
     }
 }

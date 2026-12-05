@@ -457,4 +457,85 @@ class OfferingAutomationTest extends TestCase
             ->and($tekomEsCourses->where('track', 'es')->count())->toBe(6)
             ->and($tekomEsCourses->whereIn('track', ['sc', 'jdf', 'pilihan'])->count())->toBe(0);
     }
+
+    public function test_courses_tab_counts_offerings_only_for_active_period(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->admin()->create();
+
+        $ganjil = Period::factory()->create([
+            'name' => 'Ganjil 2026/2027',
+            'start_date' => '2026-09-01',
+            'end_date' => '2027-01-15',
+            'is_active' => true,
+        ]);
+        $genap = Period::factory()->create([
+            'name' => 'Genap 2026/2027',
+            'start_date' => '2027-02-01',
+            'end_date' => '2027-06-30',
+            'is_active' => false,
+        ]);
+
+        $class = ClassGroup::factory()->create([
+            'name' => 'PTIK A 2026',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2026,
+            'is_active' => true,
+        ]);
+
+        $ganjilCourse = Course::factory()->create([
+            'code' => '25B09CKP03114',
+            'name' => 'Algoritma dan Pemrograman Dasar',
+            'curriculum' => '2025',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 1,
+            'track' => 'regular',
+        ]);
+        $genapCourse = Course::factory()->create([
+            'code' => '21B33C205',
+            'name' => 'Basis Data',
+            'curriculum' => '2021',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 2,
+            'track' => 'regular',
+        ]);
+
+        CourseOffering::create([
+            'period_id' => $ganjil->id,
+            'course_id' => $ganjilCourse->id,
+            'class_group_id' => $class->id,
+        ]);
+        CourseOffering::create([
+            'period_id' => $genap->id,
+            'course_id' => $genapCourse->id,
+            'class_group_id' => $class->id,
+        ]);
+
+        $responseGanjil = $this->actingAs($admin)
+            ->get(route('admin.academic.index', ['tab' => 'mata-kuliah']))
+            ->assertOk()
+            ->assertSee('Aktif Ditawarkan (1)')
+            ->assertSee('Belum Ditawarkan (1)');
+
+        $coursesGanjil = $responseGanjil->viewData('courses')->keyBy('id');
+        expect((int) $coursesGanjil[$ganjilCourse->id]->active_offerings_count)->toBe(1)
+            ->and((int) $coursesGanjil[$ganjilCourse->id]->offerings_count)->toBe(1)
+            ->and((int) $coursesGanjil[$genapCourse->id]->active_offerings_count)->toBe(0)
+            ->and((int) $coursesGanjil[$genapCourse->id]->offerings_count)->toBe(1);
+
+        $ganjil->update(['is_active' => false]);
+        $genap->update(['is_active' => true]);
+
+        $responseGenap = $this->actingAs($admin)
+            ->get(route('admin.academic.index', ['tab' => 'mata-kuliah']))
+            ->assertOk()
+            ->assertSee('Aktif Ditawarkan (1)')
+            ->assertSee('Belum Ditawarkan (1)');
+
+        $coursesGenap = $responseGenap->viewData('courses')->keyBy('id');
+        expect((int) $coursesGenap[$ganjilCourse->id]->active_offerings_count)->toBe(0)
+            ->and((int) $coursesGenap[$ganjilCourse->id]->offerings_count)->toBe(1)
+            ->and((int) $coursesGenap[$genapCourse->id]->active_offerings_count)->toBe(1)
+            ->and((int) $coursesGenap[$genapCourse->id]->offerings_count)->toBe(1);
+    }
 }

@@ -3,9 +3,9 @@
                     'total' => $courses->count(),
                     'total_sks' => $courses->sum('sks'),
                     'avg_sks' => $courses->count() > 0 ? round($courses->avg('sks'), 1) : 0,
-                    'offered' => $courses->where('offerings_count', '>', 0)->count(),
-                    'unoffered' => $courses->where('offerings_count', 0)->count(),
-                    'total_classes' => $courses->sum('offerings_count'),
+                    'offered' => $courses->where('active_offerings_count', '>', 0)->count(),
+                    'unoffered' => $courses->where('active_offerings_count', 0)->count(),
+                    'total_classes' => $courses->sum('active_offerings_count'),
                 ];
                 $distinctSks = $courses->pluck('sks')->unique()->sort()->values();
             @endphp
@@ -27,7 +27,7 @@
                      },
                      courseList: [
                          @foreach ($courses as $c)
-                             { id: {{ $c->id }}, search: @js(mb_strtolower($c->code.' '.$c->name.' '.($c->study_program ?? ''))), status: '{{ $c->offerings_count > 0 ? 'ditawarkan' : 'belum' }}', sks: '{{ $c->sks }}', sem: '{{ $c->semester ?? '' }}' },
+                             { id: {{ $c->id }}, search: @js(mb_strtolower($c->code.' '.$c->name.' '.($c->study_program ?? ''))), status: '{{ $c->active_offerings_count > 0 ? 'ditawarkan' : 'belum' }}', sks: '{{ $c->sks }}', sem: '{{ $c->semester ?? '' }}' },
                          @endforeach
                      ],
                      isRowMatch(searchStr, status, sks, sem) {
@@ -136,7 +136,8 @@
                                 @forelse ($courses as $course)
                                     @php
                                         $searchStr = mb_strtolower($course->code.' '.$course->name.' '.($course->study_program ?? ''));
-                                        $isOffered = $course->offerings_count > 0;
+                                        $isOffered = $course->active_offerings_count > 0;
+                                        $hasAnyOfferings = $course->offerings_count > 0;
                                         $statusKey = $isOffered ? 'ditawarkan' : 'belum';
                                         $prodiShort = match ($course->study_program) {
                                             'Pendidikan Teknik Informatika dan Komputer' => 'PTIK',
@@ -193,7 +194,7 @@
                                                    class="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success-soft/70 px-2.5 py-1 text-xs font-semibold text-success hover:bg-success-soft transition"
                                                    title="Lihat rombel di tab Penawaran Perkuliahan">
                                                     <span class="size-1.5 rounded-full bg-success"></span>
-                                                    <span>{{ $course->offerings_count }} Rombel Ditawarkan</span>
+                                                    <span>{{ $course->active_offerings_count }} Rombel Ditawarkan</span>
                                                     <i data-lucide="arrow-right" class="size-3" aria-hidden="true"></i>
                                                 </a>
                                             @else
@@ -223,9 +224,9 @@
                                                     <span>Edit</span>
                                                 </button>
 
-                                                @if ($isOffered)
+                                                @if ($hasAnyOfferings)
                                                     <span class="inline-flex items-center gap-1 rounded-control border border-border bg-page px-2.5 py-1.5 text-xs font-medium text-muted/50 cursor-not-allowed"
-                                                          title="Tidak dapat dihapus karena masih digunakan pada {{ $course->offerings_count }} rombel penawaran kelas. Hapus penawarannya terlebih dahulu.">
+                                                          title="Tidak dapat dihapus karena masih digunakan pada {{ $course->offerings_count }} rombel penawaran (lintas periode). Hapus penawarannya terlebih dahulu.">
                                                         <i data-lucide="trash-2" class="size-3.5" aria-hidden="true"></i>
                                                         <span>Hapus</span>
                                                     </span>

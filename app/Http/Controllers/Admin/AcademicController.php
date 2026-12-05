@@ -54,7 +54,15 @@ class AcademicController extends Controller
             : collect();
 
         $classGroups = $tab === 'kelas' ? ClassGroup::query()->withCount('scheduleSessions')->orderBy('cohort_year', 'desc')->orderBy('name')->get() : collect();
-        $courses = $tab === 'mata-kuliah' ? Course::query()->withCount('offerings')->orderBy('code')->get() : collect();
+        $courses = $tab === 'mata-kuliah'
+            ? Course::query()
+                ->withCount([
+                    'offerings',
+                    'offerings as active_offerings_count' => fn ($query) => $query->where('period_id', $period?->id ?? 0),
+                ])
+                ->orderBy('code')
+                ->get()
+            : collect();
         $offerings = $tab === 'penawaran' && $period
             ? $period->courseOfferings()
                 ->with(['course', 'classGroup', 'teachingAssignments.lecturer', 'scheduleSessions'])

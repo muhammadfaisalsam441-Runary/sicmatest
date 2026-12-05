@@ -43,7 +43,7 @@
             this.$dispatch('open-modal', 'course-form');
         },
     }"
-    @course-open-form.window="openForm($event.detail)"
+    x-on:course-open-form.window="openForm($event.detail)"
 >
     <x-modal name="course-form" title="Kelola Mata Kuliah" width="max-w-[480px]" :show="$courseFormErrors">
         <form method="POST" :action="formAction" class="flex flex-col gap-4">

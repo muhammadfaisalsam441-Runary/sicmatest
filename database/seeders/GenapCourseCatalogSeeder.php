@@ -106,5 +106,45 @@ class GenapCourseCatalogSeeder extends Seeder
         } finally {
             fclose($handle);
         }
+
+        self::pruneLegacyCourses();
+    }
+
+    /**
+     * Arsipkan mata kuliah kurikulum lama (2014, 2018, Smt 1 Kur. 2021) yang terikat data Ganjil dan hapus sisanya.
+     */
+    public static function pruneLegacyCourses(): void
+    {
+        $ganjilSourceCodes = ScheduleSourceData::rows()
+            ->pluck('course_code')
+            ->map(static fn (string $code): string => strtoupper(trim($code)))
+            ->unique()
+            ->all();
+
+        $legacyCourses = Course::withTrashed()
+            ->where(static function ($query): void {
+                $query->whereIn('curriculum', ['2014', '2018'])
+                    ->orWhere(static function ($subQuery): void {
+                        $subQuery->where('curriculum', '2021')
+                            ->where('semester', 1);
+                    });
+            })
+            ->get();
+
+        foreach ($legacyCourses as $course) {
+            $hasReferences = $course->offerings()->exists()
+                || $course->expertises()->exists()
+                || in_array(strtoupper(trim($course->code)), $ganjilSourceCodes, true);
+
+            if ($hasReferences) {
+                if (! $course->trashed()) {
+                    $course->delete();
+                }
+
+                continue;
+            }
+
+            $course->forceDelete();
+        }
     }
 }

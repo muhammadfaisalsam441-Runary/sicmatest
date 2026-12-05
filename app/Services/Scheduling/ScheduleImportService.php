@@ -209,7 +209,7 @@ class ScheduleImportService
     {
         $lookups = [
             'classes' => ClassGroup::query()->get(),
-            'courses' => Course::query()->get(),
+            'courses' => Course::withTrashed()->get(),
             'rooms' => Room::query()->get(),
             'lecturers' => Lecturer::query()->get(),
             'slots' => $period->timeSlots()->orderBy('start_minute')->get(),

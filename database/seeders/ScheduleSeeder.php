@@ -83,7 +83,7 @@ class ScheduleSeeder extends Seeder
     private function seedSessions(ScheduleVersion $version, Period $period): void
     {
         $classGroups = ClassGroup::query()->pluck('id', 'name');
-        $courses = Course::query()->get()->keyBy('code');
+        $courses = Course::withTrashed()->get()->keyBy('code');
         $rooms = Room::query()->pluck('id', 'name');
         $lecturers = Lecturer::query()->pluck('id', 'name');
 

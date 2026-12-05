@@ -37,10 +37,13 @@ test('seeder memuat kelas, mata kuliah, dan dosen dari jadwal sumber', function 
 
     expect(ClassGroup::query()->count())->toBe(52)
         ->and(ClassGroup::query()->where('code', 'TEKOM-C-2025')->value('name'))->toBe('TEKOM C 2025')
-        ->and(Course::query()->count())->toBe(187)
-        ->and(Course::query()->where('semester', 2)->count())->toBe(19)
-        ->and(Course::query()->where('semester', 4)->count())->toBe(25)
-        ->and(Course::query()->where('semester', 6)->count())->toBe(54)
+        ->and(Course::query()->count())->toBe(146)
+        ->and(Course::query()->where('semester', 1)->count())->toBe(17)
+        ->and(Course::query()->where('semester', 2)->count())->toBe(17)
+        ->and(Course::query()->where('semester', 3)->count())->toBe(16)
+        ->and(Course::query()->where('semester', 4)->count())->toBe(17)
+        ->and(Course::query()->where('semester', 5)->count())->toBe(38)
+        ->and(Course::query()->where('semester', 6)->count())->toBe(41)
         ->and(Lecturer::query()->count())->toBe(107)
         ->and(Lecturer::query()->where('name', 'like', 'Alifya NFH%')->count())->toBe(1)
         ->and($head->leadershipTerms()->value('position'))->toBe('Ketua Jurusan');

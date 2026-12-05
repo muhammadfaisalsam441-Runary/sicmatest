@@ -15,6 +15,7 @@ use App\Services\Academic\OfferingGeneratorService;
 use Database\Seeders\AcademicSeeder;
 use Database\Seeders\GenapCourseCatalogSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class OfferingAutomationTest extends TestCase
@@ -384,16 +385,33 @@ class OfferingAutomationTest extends TestCase
             ->and($newPeriod->fresh()->is_active)->toBeFalse();
     }
 
-    public function test_genap_course_catalog_seeder_loads_187_unique_courses_and_enables_genap_offering_generation(): void
+    public function test_genap_course_catalog_seeder_loads_146_active_courses_without_duplicates_and_enables_genap_offering_generation(): void
     {
         $this->seed([AcademicSeeder::class, GenapCourseCatalogSeeder::class]);
 
-        expect(Course::query()->count())->toBe(187)
-            ->and(Course::query()->distinct('code')->count('code'))->toBe(187);
+        expect(Course::query()->count())->toBe(146)
+            ->and(Course::query()->distinct('code')->count('code'))->toBe(146);
 
         // Menjalankan seeder ulang bersifat idempoten dan tidak menggandakan data.
         $this->seed(GenapCourseCatalogSeeder::class);
-        expect(Course::query()->count())->toBe(187);
+        expect(Course::query()->count())->toBe(146);
+
+        // Tidak ada kurikulum lama (2014/2018 atau Smt 1 Kur. 2021) atau nama MK dobel per prodi pada daftar aktif.
+        $legacyActiveCount = Course::query()
+            ->where(function ($query): void {
+                $query->whereIn('curriculum', ['2014', '2018'])
+                    ->orWhere(function ($subQuery): void {
+                        $subQuery->where('curriculum', '2021')->where('semester', 1);
+                    });
+            })
+            ->count();
+
+        $duplicateNameGroups = Course::query()->get()
+            ->groupBy(fn (Course $course): string => Str::lower(Str::squish($course->name)).'|'.($course->study_program ?? ''))
+            ->filter(fn ($group): bool => $group->count() > 1);
+
+        expect($legacyActiveCount)->toBe(0)
+            ->and($duplicateNameGroups->count())->toBe(0);
 
         // 8 MK Semester 6 yang di Ganjil hanya ada di kelas mengulang kini memiliki track yang benar.
         expect(Course::query()->whereIn('code', ['21B01C601', '21B01C604'])->pluck('track')->unique()->all())->toBe(['es'])
@@ -426,8 +444,8 @@ class OfferingAutomationTest extends TestCase
             '6|Teknik Komputer',
         ]);
 
-        // Pastikan kelas reguler tidak mendapat MK Kur. 2014/2018 dan konsentrasi TEKOM tidak bercampur.
-        $legacyCourseIds = Course::query()->whereIn('curriculum', ['2014', '2018'])->pluck('id')->all();
+        // Pastikan tidak ada MK kurikulum lama dan konsentrasi TEKOM tidak bercampur.
+        $legacyCourseIds = Course::withTrashed()->whereIn('curriculum', ['2014', '2018'])->pluck('id')->all();
         $tekomEsClass = ClassGroup::query()->where('name', 'TEKOM ES-A 2024')->firstOrFail();
         $tekomEsCourseIds = collect($preview['pairs'])
             ->where('class_group_id', $tekomEsClass->id)

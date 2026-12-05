@@ -119,7 +119,7 @@
                 "
                 class="flex flex-col gap-4 admin-page-stack">
 
-                    @if ($errors->any() && old('form') !== 'offering-new')
+                    @if ($errors->any() && ! in_array(old('form'), ['offering-new', 'offering-bulk'], true))
                         <x-alert variant="danger">{{ $errors->first() }}</x-alert>
                     @endif
 

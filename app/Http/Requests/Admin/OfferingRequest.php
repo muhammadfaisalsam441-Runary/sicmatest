@@ -19,6 +19,11 @@ class OfferingRequest extends FormRequest
         return $this->user()?->isAdmin() ?? false;
     }
 
+    public function isBulk(): bool
+    {
+        return $this->has('course_ids') || $this->has('class_group_ids');
+    }
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -26,6 +31,16 @@ class OfferingRequest extends FormRequest
      */
     public function rules(): array
     {
+        if ($this->isBulk()) {
+            return [
+                'period_id' => ['required', Rule::exists('periods', 'id')],
+                'course_ids' => ['required', 'array', 'min:1'],
+                'course_ids.*' => ['integer', Rule::exists('courses', 'id')->whereNull('deleted_at')],
+                'class_group_ids' => ['required', 'array', 'min:1'],
+                'class_group_ids.*' => ['integer', Rule::exists('class_groups', 'id')->whereNull('deleted_at')],
+            ];
+        }
+
         return [
             'period_id' => ['required', Rule::exists('periods', 'id')],
             'course_id' => ['required', Rule::exists('courses', 'id')->whereNull('deleted_at')],
@@ -41,6 +56,8 @@ class OfferingRequest extends FormRequest
         return [
             'course_id' => 'mata kuliah',
             'class_group_id' => 'kelas',
+            'course_ids' => 'daftar mata kuliah',
+            'class_group_ids' => 'daftar kelas',
         ];
     }
 

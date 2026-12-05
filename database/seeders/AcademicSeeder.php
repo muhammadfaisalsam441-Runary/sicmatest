@@ -102,15 +102,90 @@ class AcademicSeeder extends Seeder
 
     private function seedCourses(): void
     {
+        $rowsByCode = ScheduleSourceData::rows()->groupBy('course_code');
+
         ScheduleSourceData::rows()
             ->unique('course_code')
             ->sortBy('course_code')
-            ->each(fn (array $row) => Course::create([
-                'code' => $row['course_code'],
-                'name' => $row['course_name'],
-                'sks' => $row['sks'],
-                'curriculum' => null,
-            ]));
+            ->each(function (array $row) use ($rowsByCode): void {
+                $inferred = Course::inferFromCode($row['course_code']);
+                $nonRepeatRows = $rowsByCode->get($row['course_code'], collect())
+                    ->reject(fn (array $item): bool => ClassGroup::isRepeatClass($item['class']))
+                    ->values();
+
+                $curriculum = $inferred['curriculum'];
+                $studyProgram = $inferred['study_program'];
+                $semester = $inferred['semester'];
+                $track = null;
+
+                if ($nonRepeatRows->isNotEmpty()) {
+                    if ($studyProgram === null) {
+                        $programs = $nonRepeatRows
+                            ->map(fn (array $item): string => Str::startsWith($item['class'], 'PTIK')
+                                ? 'Pendidikan Teknik Informatika dan Komputer'
+                                : 'Teknik Komputer')
+                            ->unique()
+                            ->values();
+
+                        if ($programs->count() === 1) {
+                            $studyProgram = $programs->first();
+                        }
+                    }
+
+                    if ($semester === null) {
+                        $semesters = $nonRepeatRows->map(function (array $item): ?int {
+                            if (preg_match('/(\d{4})$/', $item['class'], $yearMatch) !== 1) {
+                                return null;
+                            }
+                            $sem = ((2026 - (int) $yearMatch[1]) * 2) + 1;
+
+                            return ($sem >= 1 && $sem <= 8) ? $sem : null;
+                        })->filter()->unique()->values();
+
+                        if ($semesters->count() === 1) {
+                            $semester = $semesters->first();
+                        }
+                    }
+
+                    if ($curriculum === null) {
+                        $maxCohort = $nonRepeatRows
+                            ->map(fn (array $item): ?int => preg_match('/(\d{4})$/', $item['class'], $yearMatch) === 1 ? (int) $yearMatch[1] : null)
+                            ->filter()
+                            ->max();
+
+                        if ($maxCohort !== null && $maxCohort >= 2026) {
+                            $curriculum = '2025';
+                        }
+                    }
+
+                    $tracks = $nonRepeatRows
+                        ->map(fn (array $item): string => ClassGroup::inferTrackFromName($item['class']))
+                        ->unique()
+                        ->values();
+
+                    $track = match (true) {
+                        $tracks->count() === 1 && $tracks->first() === 'pilihan' => 'pilihan',
+                        $tracks->count() === 1 && $tracks->first() === 'es' => 'es',
+                        $tracks->count() === 1 && $tracks->first() === 'jdf' => 'jdf',
+                        $tracks->count() === 1 && $tracks->first() === 'sc' => 'sc',
+                        default => 'regular',
+                    };
+                } elseif (str_contains($row['course_name'], '*')) {
+                    $track = 'pilihan';
+                } elseif ($semester !== null) {
+                    $track = 'regular';
+                }
+
+                Course::create([
+                    'code' => $row['course_code'],
+                    'name' => $row['course_name'],
+                    'sks' => $row['sks'],
+                    'curriculum' => $curriculum,
+                    'study_program' => $studyProgram,
+                    'semester' => $semester,
+                    'track' => $track,
+                ]);
+            });
     }
 
     private function seedLecturers(Period $period): void

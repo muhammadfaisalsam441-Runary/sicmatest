@@ -1,5 +1,34 @@
 @use('App\Support\Wita')
 
+            @php
+                $periodsList = $allPeriods ?? collect();
+            @endphp
+
+            @if ($periodsList->count() > 1)
+                <x-card padding="px-4 py-3" class="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-semibold text-muted">Semester tersimpan</span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        @foreach ($periodsList as $listedPeriod)
+                            @if ($listedPeriod->is_active)
+                                <span class="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
+                                    {{ $listedPeriod->name }} · Aktif
+                                </span>
+                            @else
+                                <form method="POST" action="{{ route('admin.academic.periods.activate', $listedPeriod) }}" class="inline">
+                                    @csrf
+                                    <button type="submit"
+                                            class="inline-flex items-center gap-1.5 rounded-full border border-border bg-page px-3 py-1 text-xs font-medium text-ink hover:border-primary hover:text-primary transition cursor-pointer"
+                                            title="Jadikan {{ $listedPeriod->name }} sebagai semester aktif">
+                                        <span>{{ $listedPeriod->name }}</span>
+                                        <span class="text-primary font-semibold">Aktifkan</span>
+                                    </button>
+                                </form>
+                            @endif
+                        @endforeach
+                    </div>
+                </x-card>
+            @endif
+
             @if ($period)
                 <div
                     class="grid grid-cols-1 lg:grid-cols-[1fr_420px] gap-6"

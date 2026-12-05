@@ -10,18 +10,23 @@ use App\Http\Requests\Admin\ClassGroupRequest;
 use App\Http\Requests\Admin\CourseRequest;
 use App\Http\Requests\Admin\OfferingRequest;
 use App\Http\Requests\Admin\PeriodRequest;
+use App\Http\Requests\Admin\StorePeriodRequest;
 use App\Http\Requests\Admin\TimeSlotsRequest;
 use App\Models\Academic\CalendarException;
 use App\Models\Academic\ClassGroup;
 use App\Models\Academic\Course;
 use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
+use App\Services\Academic\OfferingGeneratorService;
 use App\Services\Account\AuditLogger;
 use App\Services\Scheduling\ScheduleBlockBuilder;
+use App\Services\Scheduling\ScheduleExportService;
 use App\Support\AvailabilityCache;
 use Carbon\CarbonPeriod;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
@@ -36,10 +41,17 @@ class AcademicController extends Controller
 
     public function __construct(private AuditLogger $audit) {}
 
-    public function index(Request $request): View
+    public function index(Request $request, OfferingGeneratorService $offeringGenerator): View
     {
         $tab = array_key_exists((string) $request->query('tab'), self::TABS) ? (string) $request->query('tab') : 'semester';
         $period = Period::query()->active()->with(['calendarExceptions' => fn ($query) => $query->orderBy('date'), 'timeSlots' => fn ($query) => $query->orderBy('start_minute')])->first();
+
+        $allPeriods = in_array($tab, ['semester', 'penawaran'], true)
+            ? Period::query()->orderByDesc('start_date')->orderByDesc('id')->get()
+            : collect();
+        $sourcePeriods = $tab === 'penawaran' && $period
+            ? Period::query()->whereKeyNot($period->id)->withCount('courseOfferings')->orderByDesc('start_date')->orderByDesc('id')->get()
+            : collect();
 
         $classGroups = $tab === 'kelas' ? ClassGroup::query()->withCount('scheduleSessions')->orderBy('cohort_year', 'desc')->orderBy('name')->get() : collect();
         $courses = $tab === 'mata-kuliah' ? Course::query()->withCount('offerings')->orderBy('code')->get() : collect();
@@ -53,6 +65,13 @@ class AcademicController extends Controller
                     ['course.name', 'asc'],
                 ])
                 ->values()
+            : collect();
+
+        $allCourses = in_array($tab, ['penawaran'], true)
+            ? Course::query()->orderBy('semester')->orderBy('code')->get()
+            : collect();
+        $activeClasses = in_array($tab, ['penawaran'], true)
+            ? ClassGroup::query()->where('is_active', true)->orderedForSelection()->get()
             : collect();
 
         $offeringStats = [
@@ -88,6 +107,10 @@ class AcademicController extends Controller
         return view('admin.academic.index', [
             'tab' => $tab,
             'period' => $period,
+            'allPeriods' => $allPeriods,
+            'nextPeriodSuggestion' => $period?->nextTermSuggestion(),
+            'sourcePeriods' => $sourcePeriods,
+            'autoOfferingPreview' => $tab === 'penawaran' && $period ? $offeringGenerator->previewFromCurriculum($period) : null,
             'classGroups' => $classGroups,
             'classStats' => $classStats,
             'distinctPrograms' => $distinctPrograms,
@@ -100,8 +123,91 @@ class AcademicController extends Controller
             'offeringCohorts' => $offeringCohorts,
             'offeringClasses' => $offeringClasses,
             'offeringSksList' => $offeringSksList,
-            'courseOptions' => Course::query()->orderBy('name')->get()->mapWithKeys(fn (Course $course) => [$course->id => "{$course->code} • {$course->name}"]),
-            'classOptions' => ClassGroup::query()->where('is_active', true)->orderedForSelection()->pluck('name', 'id'),
+            'activeClassesList' => $activeClasses,
+            'allCoursesList' => $allCourses,
+            'courseOptions' => $allCourses->mapWithKeys(fn (Course $course) => [$course->id => "{$course->code} • {$course->name}"]),
+            'classOptions' => $activeClasses->pluck('name', 'id'),
+        ]);
+    }
+
+    public function storePeriod(StorePeriodRequest $request, OfferingGeneratorService $offeringGenerator): RedirectResponse
+    {
+        $data = $request->validated();
+        $copySlots = $request->boolean('copy_time_slots', true);
+        $autoGenerate = $request->boolean('auto_generate_offerings', true);
+        $activateNow = $request->boolean('activate_now', true);
+
+        $previousPeriod = Period::query()->active()->with('timeSlots')->first()
+            ?? Period::query()->with('timeSlots')->latest('start_date')->latest('id')->first();
+
+        $newPeriod = DB::transaction(function () use ($data, $copySlots, $activateNow, $previousPeriod): Period {
+            if ($activateNow) {
+                Period::query()->where('is_active', true)->update(['is_active' => false]);
+            }
+
+            $created = Period::create([
+                'name' => $data['name'],
+                'start_date' => $data['start_date'],
+                'end_date' => $data['end_date'],
+                'timezone' => 'Asia/Makassar',
+                'uts_start' => $data['uts_start'] ?? null,
+                'uts_end' => $data['uts_end'] ?? null,
+                'uas_start' => $data['uas_start'] ?? null,
+                'uas_end' => $data['uas_end'] ?? null,
+                'is_active' => $activateNow,
+            ]);
+
+            $slots = $copySlots && $previousPeriod !== null && $previousPeriod->timeSlots->isNotEmpty()
+                ? $previousPeriod->timeSlots->sortBy('start_minute')->map(fn ($slot): array => [
+                    'label' => $slot->label,
+                    'start_minute' => $slot->start_minute,
+                    'end_minute' => $slot->end_minute,
+                ])->values()->all()
+                : ScheduleExportService::DEFAULT_SLOTS;
+
+            foreach ($slots as $slot) {
+                $created->timeSlots()->create($slot);
+            }
+
+            return $created;
+        });
+
+        $generated = ['created' => 0, 'classes_covered' => 0];
+        if ($autoGenerate) {
+            $generated = $offeringGenerator->generateFromCurriculum($newPeriod);
+        }
+
+        $this->audit->log('period.created', $newPeriod, null, [
+            'name' => $newPeriod->name,
+            'is_active' => $newPeriod->is_active,
+            'auto_generated_offerings' => $generated['created'],
+        ]);
+        AvailabilityCache::bust();
+
+        $message = $generated['created'] > 0
+            ? "{$generated['created']} penawaran perkuliahan otomatis dibuat untuk {$generated['classes_covered']} kelas."
+            : 'Kalender semester dan slot jam berhasil disiapkan.';
+
+        return to_route('admin.academic.index', ['tab' => $autoGenerate && $generated['created'] > 0 ? 'penawaran' : 'semester'])->with('toast', [
+            'type' => 'success',
+            'title' => "Semester {$newPeriod->name} dibuka",
+            'message' => $message,
+        ]);
+    }
+
+    public function activatePeriod(Period $period): RedirectResponse
+    {
+        DB::transaction(function () use ($period): void {
+            Period::query()->whereKeyNot($period->id)->update(['is_active' => false]);
+            $period->forceFill(['is_active' => true])->save();
+        });
+
+        $this->audit->log('period.activated', $period, null, ['name' => $period->name]);
+        AvailabilityCache::bust();
+
+        return to_route('admin.academic.index', ['tab' => 'semester'])->with('toast', [
+            'type' => 'success',
+            'title' => "Semester aktif diganti ke {$period->name}",
         ]);
     }
 
@@ -373,12 +479,97 @@ class AcademicController extends Controller
         ]);
     }
 
-    public function storeOffering(OfferingRequest $request): RedirectResponse
+    public function storeOffering(OfferingRequest $request, OfferingGeneratorService $offeringGenerator): RedirectResponse
     {
+        if ($request->isBulk()) {
+            $period = Period::query()->findOrFail((int) $request->validated('period_id'));
+            $result = $offeringGenerator->bulkCreate(
+                $period,
+                array_map('intval', $request->validated('course_ids')),
+                array_map('intval', $request->validated('class_group_ids')),
+            );
+
+            $skippedNote = $result['skipped'] > 0 ? " ({$result['skipped']} sudah ada sebelumnya)" : '';
+
+            return to_route('admin.academic.index', ['tab' => 'penawaran'])->with('toast', [
+                'type' => $result['created'] > 0 ? 'success' : 'info',
+                'title' => $result['created'] > 0
+                    ? "{$result['created']} penawaran kuliah ditambahkan"
+                    : 'Semua penawaran yang dipilih sudah terdaftar',
+                'message' => "Atur tim pengajar di Pembagian SKS{$skippedNote}.",
+            ]);
+        }
+
         $offering = CourseOffering::create($request->validated());
         $this->audit->log('course_offering.created', $offering, null, $request->validated());
 
         return to_route('admin.academic.index', ['tab' => 'penawaran'])->with('toast', ['type' => 'success', 'title' => 'Penawaran kuliah ditambahkan', 'message' => 'Atur tim pengajar di Pembagian SKS.']);
+    }
+
+    public function generateOfferings(Request $request, OfferingGeneratorService $offeringGenerator): RedirectResponse
+    {
+        $period = Period::query()->active()->firstOrFail();
+        $result = $offeringGenerator->generateFromCurriculum(
+            $period,
+            $request->boolean('include_electives', true),
+            min(8, max(1, $request->integer('max_semester', 6))),
+        );
+
+        if ($result['created'] === 0) {
+            return to_route('admin.academic.index', ['tab' => 'penawaran'])->with('toast', [
+                'type' => 'info',
+                'title' => 'Tidak ada penawaran baru untuk dibuat',
+                'message' => $result['skipped'] > 0
+                    ? "Seluruh {$result['skipped']} penawaran paket semester {$period->name} sudah tersedia."
+                    : 'Pastikan data kelas aktif serta kolom prodi dan semester pada master Mata Kuliah sudah terisi.',
+            ]);
+        }
+
+        $skippedNote = $result['skipped'] > 0 ? " ({$result['skipped']} yang sudah ada dilewati)" : '';
+
+        return to_route('admin.academic.index', ['tab' => 'penawaran'])->with('toast', [
+            'type' => 'success',
+            'title' => "{$result['created']} penawaran otomatis dibuat",
+            'message' => "Mencakup {$result['classes_covered']} kelas pada {$period->name}{$skippedNote}.",
+        ]);
+    }
+
+    public function copyOfferings(Request $request, OfferingGeneratorService $offeringGenerator): RedirectResponse
+    {
+        $target = Period::query()->active()->firstOrFail();
+
+        $validated = $request->validate([
+            'source_period_id' => ['required', 'integer', Rule::exists('periods', 'id'), Rule::notIn([$target->id])],
+            'shift_cohort' => ['sometimes', 'boolean'],
+            'copy_lecturers' => ['sometimes', 'boolean'],
+        ]);
+
+        $source = Period::query()->findOrFail((int) $validated['source_period_id']);
+        $result = $offeringGenerator->copyFromPeriod(
+            $source,
+            $target,
+            $request->boolean('shift_cohort', true),
+            $request->boolean('copy_lecturers', false),
+        );
+
+        $notes = [];
+        if ($result['lecturers_copied'] > 0) {
+            $notes[] = "{$result['lecturers_copied']} tim dosen ikut disalin";
+        }
+        if ($result['skipped'] > 0) {
+            $notes[] = "{$result['skipped']} sudah ada";
+        }
+        if ($result['unmatched_classes'] !== []) {
+            $notes[] = count($result['unmatched_classes']).' kelas sumber belum punya pasangan aktif';
+        }
+
+        return to_route('admin.academic.index', ['tab' => 'penawaran'])->with('toast', [
+            'type' => $result['created'] > 0 ? 'success' : 'info',
+            'title' => $result['created'] > 0
+                ? "{$result['created']} penawaran disalin dari {$source->name}"
+                : "Tidak ada penawaran baru disalin dari {$source->name}",
+            'message' => $notes !== [] ? implode(' • ', $notes).'.' : null,
+        ]);
     }
 
     public function destroyOffering(CourseOffering $offering): RedirectResponse

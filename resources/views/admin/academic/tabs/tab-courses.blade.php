@@ -16,6 +16,7 @@
                      search: '',
                      statusFilter: 'semua',
                      sksFilter: '',
+                     semesterFilter: '',
                      deleteCourseModalOpen: false,
                      deleteCourseUrl: '',
                      deleteCourseName: '',
@@ -26,15 +27,16 @@
                      },
                      courseList: [
                          @foreach ($courses as $c)
-                             { id: {{ $c->id }}, search: @js(mb_strtolower($c->code.' '.$c->name)), status: '{{ $c->offerings_count > 0 ? 'ditawarkan' : 'belum' }}', sks: '{{ $c->sks }}' },
+                             { id: {{ $c->id }}, search: @js(mb_strtolower($c->code.' '.$c->name.' '.($c->study_program ?? ''))), status: '{{ $c->offerings_count > 0 ? 'ditawarkan' : 'belum' }}', sks: '{{ $c->sks }}', sem: '{{ $c->semester ?? '' }}' },
                          @endforeach
                      ],
-                     isRowMatch(searchStr, status, sks) {
+                     isRowMatch(searchStr, status, sks, sem) {
                          const q = this.search.trim().toLowerCase();
                          const matchesSearch = !q || searchStr.includes(q);
                          const matchesStatus = this.statusFilter === 'semua' || status === this.statusFilter;
                          const matchesSks = !this.sksFilter || sks === this.sksFilter;
-                         return matchesSearch && matchesStatus && matchesSks;
+                         const matchesSem = !this.semesterFilter || sem === this.semesterFilter;
+                         return matchesSearch && matchesStatus && matchesSks && matchesSem;
                      },
                      get matchCount() {
                          const q = this.search.trim().toLowerCase();
@@ -42,16 +44,18 @@
                              const matchesSearch = !q || c.search.includes(q);
                              const matchesStatus = this.statusFilter === 'semua' || c.status === this.statusFilter;
                              const matchesSks = !this.sksFilter || c.sks === this.sksFilter;
-                             return matchesSearch && matchesStatus && matchesSks;
+                             const matchesSem = !this.semesterFilter || c.sem === this.semesterFilter;
+                             return matchesSearch && matchesStatus && matchesSks && matchesSem;
                          }).length;
                      },
                      get hasActiveFilters() {
-                         return this.search.trim() !== '' || this.statusFilter !== 'semua' || this.sksFilter !== '';
+                         return this.search.trim() !== '' || this.statusFilter !== 'semua' || this.sksFilter !== '' || this.semesterFilter !== '';
                      },
                      resetFilters() {
                          this.search = '';
                          this.statusFilter = 'semua';
                          this.sksFilter = '';
+                         this.semesterFilter = '';
                      }
                  }">
 
@@ -89,11 +93,18 @@
                             </button>
                         </div>
 
-                        <select id="course-sks-filter" x-model="sksFilter" aria-label="Filter Bobot SKS" class="w-full sm:w-48 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                            <option value="">Semua Bobot SKS</option>
+                        <select id="course-sks-filter" x-model="sksFilter" aria-label="Filter Bobot SKS" class="w-full sm:w-40 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="">Semua SKS</option>
                             @foreach ($distinctSks as $sksVal)
                                 <option value="{{ $sksVal }}">{{ $sksVal }} SKS</option>
                             @endforeach
+                        </select>
+
+                        <select id="course-semester-filter" x-model="semesterFilter" aria-label="Filter Semester Paket" class="w-full sm:w-44 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="">Semua Semester</option>
+                            @for ($sem = 1; $sem <= 8; $sem++)
+                                <option value="{{ $sem }}">Semester {{ $sem }}</option>
+                            @endfor
                         </select>
 
                         <button type="button" @click="resetFilters()"
@@ -124,14 +135,21 @@
                             <tbody class="divide-y divide-border">
                                 @forelse ($courses as $course)
                                     @php
-                                        $searchStr = mb_strtolower($course->code.' '.$course->name);
+                                        $searchStr = mb_strtolower($course->code.' '.$course->name.' '.($course->study_program ?? ''));
                                         $isOffered = $course->offerings_count > 0;
                                         $statusKey = $isOffered ? 'ditawarkan' : 'belum';
+                                        $prodiShort = match ($course->study_program) {
+                                            'Pendidikan Teknik Informatika dan Komputer' => 'PTIK',
+                                            'Teknik Komputer' => 'TEKOM',
+                                            default => $course->study_program ?: 'Semua Prodi',
+                                        };
+                                        $trackLabel = \App\Models\Academic\Course::TRACKS[$course->track ?? 'regular'] ?? null;
                                     @endphp
                                     <tr data-search="{{ $searchStr }}"
                                         data-status="{{ $statusKey }}"
                                         data-sks="{{ $course->sks }}"
-                                        x-show="isRowMatch($el.dataset.search, $el.dataset.status, $el.dataset.sks)"
+                                        data-sem="{{ $course->semester ?? '' }}"
+                                        x-show="isRowMatch($el.dataset.search, $el.dataset.status, $el.dataset.sks, $el.dataset.sem)"
                                         class="border-b border-border transition hover:bg-primary-soft/20">
 
                                         {{-- Kode MK --}}
@@ -147,7 +165,17 @@
                                                 <div class="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">
                                                     <i data-lucide="book-open" class="size-3.5"></i>
                                                 </div>
-                                                <span class="font-semibold text-ink">{{ $course->name }}</span>
+                                                <div class="flex flex-col">
+                                                    <span class="font-semibold text-ink">{{ $course->name }}</span>
+                                                    @if ($course->semester || $course->study_program || $course->curriculum)
+                                                        <span class="text-[11px] text-muted">
+                                                            {{ $prodiShort }}
+                                                            @if ($course->semester) · Smt {{ $course->semester }} @endif
+                                                            @if ($course->track && $course->track !== 'regular' && $trackLabel) · {{ $trackLabel }} @endif
+                                                            @if ($course->curriculum) · Kur. {{ $course->curriculum }} @endif
+                                                        </span>
+                                                    @endif
+                                                </div>
                                             </div>
                                         </td>
 
@@ -187,6 +215,9 @@
                                                             'name' => $course->name,
                                                             'sks' => $course->sks,
                                                             'curriculum' => $course->curriculum,
+                                                            'study_program' => $course->study_program,
+                                                            'semester' => $course->semester,
+                                                            'track' => $course->track ?? 'regular',
                                                         ]))">
                                                     <i data-lucide="pencil" class="size-3.5" aria-hidden="true"></i>
                                                     <span>Edit</span>

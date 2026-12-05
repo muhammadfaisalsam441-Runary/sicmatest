@@ -113,6 +113,80 @@ class Period extends Model
     }
 
     /**
+     * Urai jenis semester (ganjil/genap) dan tahun ajaran awal dari nama atau tanggal periode.
+     *
+     * @return array{term: 'ganjil'|'genap', year: int}|null
+     */
+    public static function parseTermFromStrings(string $name, ?string $startDate = null): ?array
+    {
+        if (preg_match('/(ganjil|genap).*?(\d{4})/i', $name, $match) === 1) {
+            return [
+                'term' => strtolower($match[1]) === 'ganjil' ? 'ganjil' : 'genap',
+                'year' => (int) $match[2],
+            ];
+        }
+
+        if ($startDate !== null && preg_match('/^(\d{4})-(\d{2})-/', $startDate, $dateMatch) === 1) {
+            $year = (int) $dateMatch[1];
+            $month = (int) $dateMatch[2];
+            if ($month >= 7) {
+                return ['term' => 'ganjil', 'year' => $year];
+            }
+
+            return ['term' => 'genap', 'year' => $year - 1];
+        }
+
+        return null;
+    }
+
+    /**
+     * Jenis semester dan tahun ajaran awal periode ini.
+     *
+     * @return array{term: 'ganjil'|'genap', year: int}|null
+     */
+    public function parsedTerm(): ?array
+    {
+        return static::parseTermFromStrings((string) $this->name, $this->start_date?->toDateString());
+    }
+
+    /**
+     * Saran nama dan rentang tanggal default untuk semester berikutnya.
+     *
+     * @return array{name: string, start_date: string, end_date: string}
+     */
+    public function nextTermSuggestion(): array
+    {
+        $parsed = $this->parsedTerm();
+        if ($parsed === null) {
+            $year = (int) now()->year;
+
+            return [
+                'name' => 'Ganjil '.$year.'/'.($year + 1),
+                'start_date' => $year.'-09-01',
+                'end_date' => ($year + 1).'-01-15',
+            ];
+        }
+
+        if ($parsed['term'] === 'ganjil') {
+            $year = $parsed['year'];
+
+            return [
+                'name' => 'Genap '.$year.'/'.($year + 1),
+                'start_date' => ($year + 1).'-02-02',
+                'end_date' => ($year + 1).'-06-20',
+            ];
+        }
+
+        $nextYear = $parsed['year'] + 1;
+
+        return [
+            'name' => 'Ganjil '.$nextYear.'/'.($nextYear + 1),
+            'start_date' => $nextYear.'-09-01',
+            'end_date' => ($nextYear + 1).'-01-15',
+        ];
+    }
+
+    /**
      * Periode yang sedang aktif.
      */
     #[Scope]

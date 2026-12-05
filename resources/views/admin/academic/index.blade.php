@@ -17,7 +17,9 @@
     <div class="flex flex-col gap-4 admin-page-stack">
         <x-page-header :title="AcademicController::TABS[$tab]" :subtitle="$period ? 'Periode akademik: '.$period->name : 'Periode akademik: belum ada semester aktif'">
             <x-slot:actions>
-                @if ($tab === 'kelas')
+                @if ($tab === 'semester')
+                    <x-button size="sm" icon="plus" x-data x-on:click="$dispatch('open-modal', 'period-new')">Buka semester baru</x-button>
+                @elseif ($tab === 'kelas')
                     <div class="flex flex-wrap items-center gap-2" x-data>
                         <x-button variant="secondary" size="sm" icon="graduation-cap" x-on:click="$dispatch('open-modal', 'modal-graduate-cohort')">Luluskan & Arsipkan</x-button>
                         <x-button variant="secondary" size="sm" icon="copy-plus" x-on:click="$dispatch('open-modal', 'modal-generate-cohort')">Buka Angkatan Baru</x-button>
@@ -25,8 +27,11 @@
                     </div>
                 @elseif ($tab === 'mata-kuliah')
                     <x-button size="sm" icon="plus" x-data x-on:click="$dispatch('course-open-form', null)">Tambah mata kuliah</x-button>
-                @elseif ($tab === 'penawaran')
-                    <x-button size="sm" icon="plus" x-data x-on:click="$dispatch('open-modal', 'offering-new')">Tambah penawaran</x-button>
+                @elseif ($tab === 'penawaran' && $period)
+                    <div class="flex flex-wrap items-center gap-2" x-data>
+                        <x-button variant="secondary" size="sm" icon="sparkles" x-on:click="$dispatch('open-modal', 'offering-auto-generate')">Generate otomatis</x-button>
+                        <x-button size="sm" icon="plus" x-on:click="$dispatch('open-modal', 'offering-new')">Tambah penawaran</x-button>
+                    </div>
                 @endif
             </x-slot:actions>
         </x-page-header>
@@ -59,7 +64,9 @@
 @endsection
 
 @push('dialogs')
-    @if ($tab === 'kelas')
+    @if ($tab === 'semester')
+        @include('admin.academic.modals.period-modals')
+    @elseif ($tab === 'kelas')
         @include('admin.academic.modals.class-modals')
         @include('admin.academic.modals.cohort-modals')
     @elseif ($tab === 'mata-kuliah')

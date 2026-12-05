@@ -99,6 +99,8 @@ Route::post('/draf/{version}/tetapkan', [DraftController::class, 'publish'])->ca
 Route::get('/draf/{version}/berhasil', [DraftController::class, 'published'])->name('drafts.published');
 
 Route::get('/akademik', [AcademicController::class, 'index'])->name('academic.index');
+Route::post('/akademik/semester', [AcademicController::class, 'storePeriod'])->name('academic.periods.store');
+Route::post('/akademik/semester/{period}/aktifkan', [AcademicController::class, 'activatePeriod'])->name('academic.periods.activate');
 Route::put('/akademik/semester/{period}', [AcademicController::class, 'updatePeriod'])->name('academic.periods.update');
 Route::post('/akademik/semester/{period}/libur', [AcademicController::class, 'storeException'])->name('academic.exceptions.store');
 Route::delete('/akademik/libur/{exception}', [AcademicController::class, 'destroyException'])->name('academic.exceptions.destroy');
@@ -112,6 +114,8 @@ Route::put('/akademik/kelas/massal', [AcademicController::class, 'bulkUpdateClas
 Route::put('/akademik/kelas/{classGroup}', [AcademicController::class, 'updateClassGroup'])->name('academic.classes.update');
 Route::delete('/akademik/kelas/{classGroup}', [AcademicController::class, 'destroyClassGroup'])->name('academic.classes.destroy');
 Route::post('/akademik/penawaran', [AcademicController::class, 'storeOffering'])->name('academic.offerings.store');
+Route::post('/akademik/penawaran/otomatis', [AcademicController::class, 'generateOfferings'])->name('academic.offerings.generate');
+Route::post('/akademik/penawaran/salin', [AcademicController::class, 'copyOfferings'])->name('academic.offerings.copy');
 Route::post('/akademik/penawaran/batch-delete', [AcademicController::class, 'batchDeleteOfferings'])->name('academic.offerings.batch-delete');
 Route::delete('/akademik/penawaran/{offering}', [AcademicController::class, 'destroyOffering'])->name('academic.offerings.destroy');
 

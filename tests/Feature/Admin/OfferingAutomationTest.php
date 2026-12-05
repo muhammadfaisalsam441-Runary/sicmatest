@@ -1,0 +1,384 @@
+<?php
+
+namespace Tests\Feature\Admin;
+
+use App\Enums\SessionPhase;
+use App\Enums\TeachingRole;
+use App\Models\Academic\ClassGroup;
+use App\Models\Academic\Course;
+use App\Models\Academic\CourseOffering;
+use App\Models\Academic\Period;
+use App\Models\Lecturer\Lecturer;
+use App\Models\Lecturer\TeachingAssignment;
+use App\Models\User\User;
+use App\Services\Academic\OfferingGeneratorService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class OfferingAutomationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_course_infer_from_code_recognizes_unm_jtik_curriculum_patterns(): void
+    {
+        expect(Course::inferFromCode('25B09CKP03114'))->toBe([
+            'curriculum' => '2025',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 1,
+        ]);
+
+        expect(Course::inferFromCode('25B10CKP03101'))->toBe([
+            'curriculum' => '2025',
+            'study_program' => 'Teknik Komputer',
+            'semester' => 1,
+        ]);
+
+        expect(Course::inferFromCode('21B33C307'))->toBe([
+            'curriculum' => '2021',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 3,
+        ]);
+
+        expect(Course::inferFromCode('21B01C506'))->toBe([
+            'curriculum' => '2021',
+            'study_program' => 'Teknik Komputer',
+            'semester' => 5,
+        ]);
+
+        expect(Course::inferFromCode('14B33C203'))->toBe([
+            'curriculum' => '2014',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 2,
+        ]);
+    }
+
+    public function test_generate_from_curriculum_matches_prodi_track_curriculum_and_excludes_repeat_classes(): void
+    {
+        $period = Period::factory()->create([
+            'name' => 'Ganjil 2026/2027',
+            'start_date' => '2026-09-01',
+            'end_date' => '2027-01-15',
+            'is_active' => true,
+        ]);
+
+        $ptik2026 = ClassGroup::factory()->create([
+            'name' => 'PTIK A 2026',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2026,
+            'is_active' => true,
+        ]);
+        $tekomEs2024 = ClassGroup::factory()->create([
+            'name' => 'TEKOM ES-A 2024',
+            'study_program' => 'Teknik Komputer',
+            'cohort_year' => 2024,
+            'is_active' => true,
+        ]);
+        $tekomPilihan2024 = ClassGroup::factory()->create([
+            'name' => 'TEKOM Pilihan A 2024',
+            'study_program' => 'Teknik Komputer',
+            'cohort_year' => 2024,
+            'is_active' => true,
+        ]);
+        $repeatClass = ClassGroup::factory()->create([
+            'name' => 'PTIK ULANG 2025',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2025,
+            'is_active' => true,
+        ]);
+        $repeatShort = ClassGroup::factory()->create([
+            'name' => 'PTIK U 21',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2025,
+            'is_active' => true,
+        ]);
+
+        $course2025 = Course::factory()->create([
+            'code' => '25B09CKP03114',
+            'name' => 'Algoritma dan Pemrograman Dasar',
+            'sks' => 3,
+            'curriculum' => '2025',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 1,
+            'track' => 'regular',
+        ]);
+        $courseLegacy2021 = Course::factory()->create([
+            'code' => '21B33C101',
+            'name' => 'Algoritma Lama',
+            'sks' => 3,
+            'curriculum' => '2021',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 1,
+            'track' => 'regular',
+        ]);
+        $courseEsCore = Course::factory()->create([
+            'code' => '21B01C501',
+            'name' => 'Metodologi Penelitian',
+            'sks' => 2,
+            'curriculum' => '2021',
+            'study_program' => 'Teknik Komputer',
+            'semester' => 5,
+            'track' => 'regular',
+        ]);
+        $courseEsSpec = Course::factory()->create([
+            'code' => '21B01C506',
+            'name' => 'Pemrosesan Sinyal',
+            'sks' => 2,
+            'curriculum' => '2021',
+            'study_program' => 'Teknik Komputer',
+            'semester' => 5,
+            'track' => 'es',
+        ]);
+        $courseJdfSpec = Course::factory()->create([
+            'code' => '21B01C513',
+            'name' => 'Kriptografi',
+            'sks' => 3,
+            'curriculum' => '2021',
+            'study_program' => 'Teknik Komputer',
+            'semester' => 5,
+            'track' => 'jdf',
+        ]);
+        $coursePilihan = Course::factory()->create([
+            'code' => '21B01C519',
+            'name' => 'Interaksi Manusia dan Komputer',
+            'sks' => 2,
+            'curriculum' => '2021',
+            'study_program' => 'Teknik Komputer',
+            'semester' => 5,
+            'track' => 'pilihan',
+        ]);
+
+        $service = app(OfferingGeneratorService::class);
+        $firstRun = $service->generateFromCurriculum($period);
+
+        expect($firstRun['created'])->toBe(4)
+            ->and($firstRun['classes_covered'])->toBe(3);
+
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $period->id,
+            'course_id' => $course2025->id,
+            'class_group_id' => $ptik2026->id,
+        ]);
+        $this->assertDatabaseMissing('course_offerings', [
+            'period_id' => $period->id,
+            'course_id' => $courseLegacy2021->id,
+            'class_group_id' => $ptik2026->id,
+        ]);
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $period->id,
+            'course_id' => $courseEsCore->id,
+            'class_group_id' => $tekomEs2024->id,
+        ]);
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $period->id,
+            'course_id' => $courseEsSpec->id,
+            'class_group_id' => $tekomEs2024->id,
+        ]);
+        $this->assertDatabaseMissing('course_offerings', [
+            'period_id' => $period->id,
+            'course_id' => $courseJdfSpec->id,
+            'class_group_id' => $tekomEs2024->id,
+        ]);
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $period->id,
+            'course_id' => $coursePilihan->id,
+            'class_group_id' => $tekomPilihan2024->id,
+        ]);
+        $this->assertDatabaseMissing('course_offerings', [
+            'period_id' => $period->id,
+            'class_group_id' => $repeatClass->id,
+        ]);
+        $this->assertDatabaseMissing('course_offerings', [
+            'period_id' => $period->id,
+            'class_group_id' => $repeatShort->id,
+        ]);
+
+        $secondRun = $service->generateFromCurriculum($period);
+        expect($secondRun['created'])->toBe(0)
+            ->and($secondRun['skipped'])->toBe(4);
+    }
+
+    public function test_copy_from_period_shifts_cohort_and_copies_at_most_two_lecturers(): void
+    {
+        $source = Period::factory()->create([
+            'name' => 'Ganjil 2026/2027',
+            'start_date' => '2026-09-01',
+            'end_date' => '2027-01-15',
+            'is_active' => false,
+        ]);
+        $target = Period::factory()->create([
+            'name' => 'Ganjil 2027/2028',
+            'start_date' => '2027-09-01',
+            'end_date' => '2028-01-15',
+            'is_active' => true,
+        ]);
+
+        $oldClass = ClassGroup::factory()->create([
+            'name' => 'PTIK A 2026',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2026,
+            'is_active' => true,
+        ]);
+        $newClass = ClassGroup::factory()->create([
+            'name' => 'PTIK A 2027',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2027,
+            'is_active' => true,
+        ]);
+
+        $course = Course::factory()->create(['code' => '25B09CKP03114', 'name' => 'Algoritma']);
+        $offering = CourseOffering::create([
+            'period_id' => $source->id,
+            'course_id' => $course->id,
+            'class_group_id' => $oldClass->id,
+        ]);
+
+        $lead = Lecturer::factory()->create();
+        $partner1 = Lecturer::factory()->create();
+        $partner2 = Lecturer::factory()->create();
+
+        TeachingAssignment::create([
+            'course_offering_id' => $offering->id,
+            'lecturer_id' => $lead->id,
+            'role' => TeachingRole::Lead,
+            'phase' => SessionPhase::BeforeUts,
+        ]);
+        TeachingAssignment::create([
+            'course_offering_id' => $offering->id,
+            'lecturer_id' => $partner1->id,
+            'role' => TeachingRole::Partner,
+            'phase' => SessionPhase::AfterUts,
+        ]);
+        TeachingAssignment::create([
+            'course_offering_id' => $offering->id,
+            'lecturer_id' => $partner2->id,
+            'role' => TeachingRole::Partner,
+            'phase' => SessionPhase::AfterUts,
+        ]);
+
+        $result = app(OfferingGeneratorService::class)->copyFromPeriod($source, $target, true, true);
+
+        expect($result['created'])->toBe(1)
+            ->and($result['lecturers_copied'])->toBe(2)
+            ->and($result['unmatched_classes'])->toBe([]);
+
+        $copied = CourseOffering::query()
+            ->where('period_id', $target->id)
+            ->where('course_id', $course->id)
+            ->where('class_group_id', $newClass->id)
+            ->firstOrFail();
+
+        expect($copied->teachingAssignments()->count())->toBe(2);
+    }
+
+    public function test_admin_can_create_bulk_and_single_offerings_and_open_new_semester_with_auto_offerings(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->admin()->create();
+
+        $oldPeriod = Period::factory()->create([
+            'name' => 'Genap 2026/2027',
+            'start_date' => '2027-02-02',
+            'end_date' => '2027-06-20',
+            'is_active' => true,
+        ]);
+        $oldPeriod->timeSlots()->create(['label' => 'I', 'start_minute' => 450, 'end_minute' => 500]);
+
+        $classA = ClassGroup::factory()->create([
+            'name' => 'PTIK A 2027',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2027,
+            'is_active' => true,
+        ]);
+        $classRepeat = ClassGroup::factory()->create([
+            'name' => 'PTIK ULANG 2025',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2025,
+            'is_active' => true,
+        ]);
+
+        $courseAuto = Course::factory()->create([
+            'code' => '25B09CKP03114',
+            'name' => 'Algoritma',
+            'curriculum' => '2025',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 1,
+            'track' => 'regular',
+        ]);
+        $courseExtra = Course::factory()->create([
+            'code' => '21B33C307',
+            'name' => 'Keamanan Komputer',
+            'curriculum' => '2021',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 3,
+            'track' => 'regular',
+        ]);
+
+        // Buka semester baru Ganjil 2027/2028 + salin slot + generate penawaran otomatis
+        $this->actingAs($admin)
+            ->post(route('admin.academic.periods.store'), [
+                'name' => 'Ganjil 2027/2028',
+                'start_date' => '2027-09-01',
+                'end_date' => '2028-01-15',
+                'copy_time_slots' => '1',
+                'auto_generate_offerings' => '1',
+                'activate_now' => '1',
+            ])
+            ->assertRedirect(route('admin.academic.index', ['tab' => 'penawaran']));
+
+        $newPeriod = Period::query()->where('name', 'Ganjil 2027/2028')->firstOrFail();
+        expect($newPeriod->is_active)->toBeTrue()
+            ->and($oldPeriod->fresh()->is_active)->toBeFalse()
+            ->and($newPeriod->timeSlots()->count())->toBe(1);
+
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $newPeriod->id,
+            'course_id' => $courseAuto->id,
+            'class_group_id' => $classA->id,
+        ]);
+
+        // Tambah massal multi-kelas x multi-MK untuk pengecualian / mengulang
+        $this->actingAs($admin)
+            ->post(route('admin.academic.offerings.store'), [
+                'form' => 'offering-bulk',
+                'period_id' => $newPeriod->id,
+                'course_ids' => [$courseAuto->id, $courseExtra->id],
+                'class_group_ids' => [$classRepeat->id],
+            ])
+            ->assertRedirect(route('admin.academic.index', ['tab' => 'penawaran']));
+
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $newPeriod->id,
+            'course_id' => $courseAuto->id,
+            'class_group_id' => $classRepeat->id,
+        ]);
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $newPeriod->id,
+            'course_id' => $courseExtra->id,
+            'class_group_id' => $classRepeat->id,
+        ]);
+
+        // Kompatibilitas mundur input tunggal tetap bekerja
+        $this->actingAs($admin)
+            ->post(route('admin.academic.offerings.store'), [
+                'form' => 'offering-new',
+                'period_id' => $newPeriod->id,
+                'course_id' => $courseExtra->id,
+                'class_group_id' => $classA->id,
+            ])
+            ->assertRedirect(route('admin.academic.index', ['tab' => 'penawaran']));
+
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $newPeriod->id,
+            'course_id' => $courseExtra->id,
+            'class_group_id' => $classA->id,
+        ]);
+
+        // Aktifkan kembali semester lama
+        $this->actingAs($admin)
+            ->post(route('admin.academic.periods.activate', $oldPeriod))
+            ->assertRedirect(route('admin.academic.index', ['tab' => 'semester']));
+
+        expect($oldPeriod->fresh()->is_active)->toBeTrue()
+            ->and($newPeriod->fresh()->is_active)->toBeFalse();
+    }
+}

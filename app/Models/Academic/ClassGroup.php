@@ -88,6 +88,67 @@ class ClassGroup extends Model
     }
 
     /**
+     * Normalisasikan nama/kode prodi ke nama resmi yang konsisten.
+     */
+    public static function normalizedProgram(?string $program): ?string
+    {
+        if ($program === null) {
+            return null;
+        }
+
+        $trimmed = trim($program);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        return match (Str::upper($trimmed)) {
+            'PTIK', 'PENDIDIKAN TEKNIK INFORMATIKA DAN KOMPUTER' => 'Pendidikan Teknik Informatika dan Komputer',
+            'TEKOM', 'TEKNIK KOMPUTER' => 'Teknik Komputer',
+            default => $trimmed,
+        };
+    }
+
+    /**
+     * Turunkan jalur/konsentrasi kelas dari nama rombel (reguler, pilihan, ES, JDF, atau SC).
+     */
+    public static function inferTrackFromName(string $name): string
+    {
+        $upper = Str::upper(Str::squish($name));
+
+        return match (true) {
+            str_contains($upper, 'PILIHAN') => 'pilihan',
+            preg_match('/\bES(?:[-\s]|$)/', $upper) === 1 => 'es',
+            preg_match('/\bJDF(?:[-\s]|$)/', $upper) === 1 => 'jdf',
+            preg_match('/\bSC(?:[-\s]|$)/', $upper) === 1 => 'sc',
+            default => 'regular',
+        };
+    }
+
+    /**
+     * Jalur kelas ini (reguler, pilihan, es, jdf, sc).
+     */
+    public function courseTrack(): string
+    {
+        return static::inferTrackFromName((string) $this->name);
+    }
+
+    /**
+     * Daftar jalur mata kuliah yang berhak diambil kelas ini pada semester regulernya.
+     *
+     * @return list<string>
+     */
+    public function allowedCourseTracks(): array
+    {
+        return match ($this->courseTrack()) {
+            'pilihan' => ['pilihan'],
+            'es' => ['regular', 'es'],
+            'jdf' => ['regular', 'jdf'],
+            'sc' => ['regular', 'sc'],
+            default => ['regular'],
+        };
+    }
+
+    /**
      * Cocokkan program studi termasuk padanan singkatan dan nama lengkapnya.
      *
      * @param  Builder<ClassGroup>  $query

@@ -6,6 +6,9 @@
         'sks' => $courseFormErrors ? (string) old('sks', 3) : '3',
         'name' => $courseFormErrors ? (string) old('name', '') : '',
         'curriculum' => $courseFormErrors ? (string) old('curriculum', '') : '',
+        'study_program' => $courseFormErrors ? (string) old('study_program', '') : '',
+        'semester' => $courseFormErrors ? (string) old('semester', '') : '',
+        'track' => $courseFormErrors ? (string) old('track', 'regular') : 'regular',
     ];
 @endphp
 
@@ -30,6 +33,9 @@
                     sks: data.sks ?? 3,
                     name: data.name ?? '',
                     curriculum: data.curriculum ?? '',
+                    study_program: data.study_program ?? '',
+                    semester: data.semester ? String(data.semester) : '',
+                    track: data.track ?? 'regular',
                 };
             } else {
                 this.course = {
@@ -38,6 +44,9 @@
                     sks: 3,
                     name: '',
                     curriculum: '',
+                    study_program: '',
+                    semester: '',
+                    track: 'regular',
                 };
             }
             this.$dispatch('open-modal', 'course-form');
@@ -45,7 +54,7 @@
     }"
     x-on:course-open-form.window="openForm($event.detail)"
 >
-    <x-modal name="course-form" title="Kelola Mata Kuliah" width="max-w-[480px]" :show="$courseFormErrors">
+    <x-modal name="course-form" title="Kelola Mata Kuliah" width="max-w-[520px]" :show="$courseFormErrors">
         <form method="POST" :action="formAction" class="flex flex-col gap-4">
             @csrf
             <template x-if="isEdit">
@@ -53,7 +62,6 @@
             </template>
             <input type="hidden" name="form" :value="isEdit ? 'course-edit' : 'course-new'">
             <input type="hidden" name="course_id" :value="course.id || ''">
-            <input type="hidden" name="curriculum" :value="course.curriculum || ''">
 
             <div class="flex items-center justify-between rounded-control border border-border bg-page/60 px-3 py-2 text-xs">
                 <span class="font-semibold text-ink" x-text="isEdit ? 'Mengedit mata kuliah: ' + (course.name || '—') : 'Menambahkan mata kuliah baru'"></span>
@@ -84,6 +92,35 @@
             <x-field label="Nama mata kuliah" name="name" for="course-form-name" required>
                 <x-input id="course-form-name" name="name" x-model="course.name" placeholder="Contoh: Pemrograman Web" required />
             </x-field>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-border pt-3">
+                <x-field label="Program studi paket" name="study_program" for="course-form-prodi">
+                    <x-select id="course-form-prodi"
+                              name="study_program"
+                              x-model="course.study_program"
+                              :options="[
+                                  'Pendidikan Teknik Informatika dan Komputer' => 'PTIK',
+                                  'Teknik Komputer' => 'Teknik Komputer',
+                              ]"
+                              placeholder="Umum / Semua Prodi" />
+                </x-field>
+                <x-field label="Semester paket" name="semester" for="course-form-semester">
+                    <x-select id="course-form-semester"
+                              name="semester"
+                              x-model="course.semester"
+                              :options="collect(range(1, 8))->mapWithKeys(fn ($s) => [(string) $s => 'Semester '.$s])"
+                              placeholder="Tidak dipaketkan" />
+                </x-field>
+                <x-field label="Jalur / kategori" name="track" for="course-form-track">
+                    <x-select id="course-form-track"
+                              name="track"
+                              x-model="course.track"
+                              :options="\App\Models\Academic\Course::TRACKS" />
+                </x-field>
+                <x-field label="Tahun kurikulum" name="curriculum" for="course-form-curriculum">
+                    <x-input id="course-form-curriculum" name="curriculum" x-model="course.curriculum" placeholder="Mis. 2025 atau 2021" />
+                </x-field>
+            </div>
 
             <div class="flex justify-end gap-3 pt-2 border-t border-border">
                 <x-button type="button" variant="secondary" x-on:click="$dispatch('close-modal', 'course-form')">Batal</x-button>

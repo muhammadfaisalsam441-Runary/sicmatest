@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Academic\Course;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -31,6 +32,9 @@ class CourseRequest extends FormRequest
             'name' => ['required', 'string', 'max:120'],
             'sks' => ['required', 'integer', 'between:1,8'],
             'curriculum' => ['nullable', 'string', 'max:60'],
+            'study_program' => ['nullable', 'string', 'max:120'],
+            'semester' => ['nullable', 'integer', 'between:1,8'],
+            'track' => ['nullable', 'string', Rule::in(array_keys(Course::TRACKS))],
         ];
     }
 
@@ -42,6 +46,9 @@ class CourseRequest extends FormRequest
         return [
             'code' => 'kode MK',
             'name' => 'nama mata kuliah',
+            'study_program' => 'program studi',
+            'semester' => 'semester paket',
+            'track' => 'jalur mata kuliah',
         ];
     }
 }

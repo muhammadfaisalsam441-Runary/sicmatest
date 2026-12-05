@@ -2,6 +2,8 @@
 
 use App\Models\Academic\CalendarException;
 use App\Models\Academic\ClassGroup;
+use App\Models\Academic\Course;
+use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
 use App\Models\User\User;
 
@@ -70,4 +72,86 @@ test('tab Kelas merender listener modal dengan x-on yang valid dan mendukung tam
         ->assertRedirect(route('admin.academic.index', ['tab' => 'kelas']));
 
     expect($existing->fresh()->student_count)->toBe(38);
+});
+
+test('ketiga tabel Data Akademik menampilkan singkatan prodi PTIK/TEKOM, filter baru, dan kelas animasi hover', function () {
+    $this->withoutVite();
+    $admin = User::factory()->admin()->create();
+    $period = Period::factory()->create(['name' => 'Ganjil 2026/2027', 'is_active' => true]);
+
+    $ptikClass = ClassGroup::factory()->create([
+        'name' => 'PTIK A 2026',
+        'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+        'cohort_year' => 2026,
+        'student_count' => 36,
+        'is_active' => true,
+    ]);
+    $tekomClass = ClassGroup::factory()->create([
+        'name' => 'TEKOM ES-A 2024',
+        'study_program' => 'Teknik Komputer',
+        'cohort_year' => 2024,
+        'student_count' => 30,
+        'is_active' => true,
+    ]);
+
+    $coursePtik = Course::factory()->create([
+        'code' => '25B09CKP03114',
+        'name' => 'Algoritma dan Pemrograman Dasar',
+        'curriculum' => '2025',
+        'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+        'semester' => 1,
+        'track' => 'regular',
+    ]);
+    $courseTekom = Course::factory()->create([
+        'code' => '21B01C503',
+        'name' => 'Elektronika Lanjut',
+        'curriculum' => '2021',
+        'study_program' => 'Teknik Komputer',
+        'semester' => 5,
+        'track' => 'es',
+    ]);
+
+    CourseOffering::create([
+        'period_id' => $period->id,
+        'course_id' => $coursePtik->id,
+        'class_group_id' => $ptikClass->id,
+    ]);
+    CourseOffering::create([
+        'period_id' => $period->id,
+        'course_id' => $courseTekom->id,
+        'class_group_id' => $tekomClass->id,
+    ]);
+
+    expect(ClassGroup::shortProgram('Pendidikan Teknik Informatika dan Komputer'))->toBe('PTIK')
+        ->and(ClassGroup::shortProgram('Teknik Komputer'))->toBe('TEKOM')
+        ->and(ClassGroup::shortProgram(null))->toBe('Umum');
+
+    $this->actingAs($admin)
+        ->get(route('admin.academic.index', ['tab' => 'kelas']))
+        ->assertOk()
+        ->assertSee('sicma-academic-table', false)
+        ->assertSee('sicma-table-row', false)
+        ->assertSee('id="class-track-filter"', false)
+        ->assertSee('>PTIK<', false)
+        ->assertSee('>TEKOM<', false);
+
+    $this->actingAs($admin)
+        ->get(route('admin.academic.index', ['tab' => 'mata-kuliah']))
+        ->assertOk()
+        ->assertSee('sicma-academic-table', false)
+        ->assertSee('sicma-table-row', false)
+        ->assertSee('id="course-prodi-filter"', false)
+        ->assertSee('id="course-track-filter"', false)
+        ->assertSee('>PTIK<', false)
+        ->assertSee('>TEKOM<', false);
+
+    $this->actingAs($admin)
+        ->get(route('admin.academic.index', ['tab' => 'penawaran']))
+        ->assertOk()
+        ->assertSee('sicma-academic-table', false)
+        ->assertSee('sicma-table-row', false)
+        ->assertSee('id="offering-semester-filter"', false)
+        ->assertSee('id="offering-track-filter"', false)
+        ->assertSee('>PTIK<', false)
+        ->assertSee('>TEKOM<', false);
 });

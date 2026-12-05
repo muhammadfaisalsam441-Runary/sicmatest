@@ -88,6 +88,22 @@ class ClassGroup extends Model
     }
 
     /**
+     * Singkatan ringkas program studi untuk tampilan tabel dan filter (PTIK, TEKOM, atau nama asal).
+     */
+    public static function shortProgram(?string $program): string
+    {
+        if ($program === null || trim($program) === '') {
+            return 'Umum';
+        }
+
+        return match (Str::upper(trim($program))) {
+            'PTIK', 'PENDIDIKAN TEKNIK INFORMATIKA DAN KOMPUTER' => 'PTIK',
+            'TEKOM', 'TEKNIK KOMPUTER' => 'TEKOM',
+            default => trim($program),
+        };
+    }
+
+    /**
      * Normalisasikan nama/kode prodi ke nama resmi yang konsisten.
      */
     public static function normalizedProgram(?string $program): ?string

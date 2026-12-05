@@ -14,6 +14,7 @@ export function classManager(initialClasses = {}) {
         statusFilter: 'semua',
         prodiFilter: '',
         cohortFilter: '',
+        trackFilter: '',
         batchModalOpen: false,
         batchAction: '',
         batchLabel: '',
@@ -35,7 +36,7 @@ export function classManager(initialClasses = {}) {
 
             const q = this.search.trim().toLowerCase();
             if (q) {
-                const haystack = `${cls.name || ''} ${cls.study_program || ''} ${cls.cohort_year || ''} ${cls.code || ''} ${orig.name || ''} ${orig.code || ''}`.toLowerCase();
+                const haystack = `${cls.name || ''} ${cls.study_program || ''} ${cls.short_program || ''} ${cls.cohort_year || ''} ${cls.code || ''} ${orig.name || ''} ${orig.short_program || ''} ${orig.code || ''}`.toLowerCase();
                 if (!haystack.includes(q)) return false;
             }
 
@@ -50,6 +51,10 @@ export function classManager(initialClasses = {}) {
             }
 
             if (this.cohortFilter && String(cls.cohort_year) !== String(this.cohortFilter) && String(orig.cohort_year) !== String(this.cohortFilter)) {
+                return false;
+            }
+
+            if (this.trackFilter && (cls.track || orig.track || 'regular') !== this.trackFilter) {
                 return false;
             }
 

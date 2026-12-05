@@ -8,6 +8,11 @@
                     'total_classes' => $courses->sum('active_offerings_count'),
                 ];
                 $distinctSks = $courses->pluck('sks')->unique()->sort()->values();
+                $distinctProdis = $courses->pluck('study_program')
+                    ->map(fn (?string $program): string => \App\Models\Academic\ClassGroup::shortProgram($program))
+                    ->unique()
+                    ->sort()
+                    ->values();
             @endphp
 
             <div class="flex flex-col gap-4 admin-page-stack"
@@ -17,6 +22,8 @@
                      statusFilter: 'semua',
                      sksFilter: '',
                      semesterFilter: '',
+                     prodiFilter: '',
+                     trackFilter: '',
                      deleteCourseModalOpen: false,
                      deleteCourseUrl: '',
                      deleteCourseName: '',
@@ -27,16 +34,18 @@
                      },
                      courseList: [
                          @foreach ($courses as $c)
-                             { id: {{ $c->id }}, search: @js(mb_strtolower($c->code.' '.$c->name.' '.($c->study_program ?? ''))), status: '{{ $c->active_offerings_count > 0 ? 'ditawarkan' : 'belum' }}', sks: '{{ $c->sks }}', sem: '{{ $c->semester ?? '' }}' },
+                             { id: {{ $c->id }}, search: @js(mb_strtolower($c->code.' '.$c->name.' '.($c->study_program ?? '').' '.\App\Models\Academic\ClassGroup::shortProgram($c->study_program))), status: '{{ $c->active_offerings_count > 0 ? 'ditawarkan' : 'belum' }}', sks: '{{ $c->sks }}', sem: '{{ $c->semester ?? '' }}', prodi: '{{ \App\Models\Academic\ClassGroup::shortProgram($c->study_program) }}', track: '{{ $c->track ?? 'regular' }}' },
                          @endforeach
                      ],
-                     isRowMatch(searchStr, status, sks, sem) {
+                     isRowMatch(searchStr, status, sks, sem, prodi, track) {
                          const q = this.search.trim().toLowerCase();
                          const matchesSearch = !q || searchStr.includes(q);
                          const matchesStatus = this.statusFilter === 'semua' || status === this.statusFilter;
                          const matchesSks = !this.sksFilter || sks === this.sksFilter;
                          const matchesSem = !this.semesterFilter || sem === this.semesterFilter;
-                         return matchesSearch && matchesStatus && matchesSks && matchesSem;
+                         const matchesProdi = !this.prodiFilter || prodi === this.prodiFilter;
+                         const matchesTrack = !this.trackFilter || track === this.trackFilter;
+                         return matchesSearch && matchesStatus && matchesSks && matchesSem && matchesProdi && matchesTrack;
                      },
                      get matchCount() {
                          const q = this.search.trim().toLowerCase();
@@ -45,17 +54,21 @@
                              const matchesStatus = this.statusFilter === 'semua' || c.status === this.statusFilter;
                              const matchesSks = !this.sksFilter || c.sks === this.sksFilter;
                              const matchesSem = !this.semesterFilter || c.sem === this.semesterFilter;
-                             return matchesSearch && matchesStatus && matchesSks && matchesSem;
+                             const matchesProdi = !this.prodiFilter || c.prodi === this.prodiFilter;
+                             const matchesTrack = !this.trackFilter || c.track === this.trackFilter;
+                             return matchesSearch && matchesStatus && matchesSks && matchesSem && matchesProdi && matchesTrack;
                          }).length;
                      },
                      get hasActiveFilters() {
-                         return this.search.trim() !== '' || this.statusFilter !== 'semua' || this.sksFilter !== '' || this.semesterFilter !== '';
+                         return this.search.trim() !== '' || this.statusFilter !== 'semua' || this.sksFilter !== '' || this.semesterFilter !== '' || this.prodiFilter !== '' || this.trackFilter !== '';
                      },
                      resetFilters() {
                          this.search = '';
                          this.statusFilter = 'semua';
                          this.sksFilter = '';
                          this.semesterFilter = '';
+                         this.prodiFilter = '';
+                         this.trackFilter = '';
                      }
                  }">
 
@@ -80,8 +93,8 @@
                         </button>
                     </div>
 
-                    {{-- Baris Input Pencarian, Filter SKS, dan Reset --}}
-                    <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    {{-- Baris Input Pencarian, Filter Prodi/Semester/Jalur/SKS, dan Reset --}}
+                    <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                         <div class="relative flex-1 min-w-[200px]">
                             <i data-lucide="search" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden="true"></i>
                             <input id="course-search" type="search" x-model="search" data-table-search
@@ -93,18 +106,32 @@
                             </button>
                         </div>
 
-                        <select id="course-sks-filter" x-model="sksFilter" aria-label="Filter Bobot SKS" class="w-full sm:w-40 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                            <option value="">Semua SKS</option>
-                            @foreach ($distinctSks as $sksVal)
-                                <option value="{{ $sksVal }}">{{ $sksVal }} SKS</option>
+                        <select id="course-prodi-filter" x-model="prodiFilter" aria-label="Filter Program Studi" class="w-full sm:w-36 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="">Semua Prodi</option>
+                            @foreach ($distinctProdis as $prodiOpt)
+                                <option value="{{ $prodiOpt }}">{{ $prodiOpt }}</option>
                             @endforeach
                         </select>
 
-                        <select id="course-semester-filter" x-model="semesterFilter" aria-label="Filter Semester Paket" class="w-full sm:w-44 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                        <select id="course-semester-filter" x-model="semesterFilter" aria-label="Filter Semester Paket" class="w-full sm:w-40 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
                             <option value="">Semua Semester</option>
                             @for ($sem = 1; $sem <= 8; $sem++)
                                 <option value="{{ $sem }}">Semester {{ $sem }}</option>
                             @endfor
+                        </select>
+
+                        <select id="course-track-filter" x-model="trackFilter" aria-label="Filter Jalur Mata Kuliah" class="w-full sm:w-44 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="">Semua Jalur</option>
+                            @foreach (\App\Models\Academic\Course::TRACKS as $trackKey => $trackName)
+                                <option value="{{ $trackKey }}">{{ $trackName }}</option>
+                            @endforeach
+                        </select>
+
+                        <select id="course-sks-filter" x-model="sksFilter" aria-label="Filter Bobot SKS" class="w-full sm:w-36 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="">Semua SKS</option>
+                            @foreach ($distinctSks as $sksVal)
+                                <option value="{{ $sksVal }}">{{ $sksVal }} SKS</option>
+                            @endforeach
                         </select>
 
                         <button type="button" @click="resetFilters()"
@@ -122,8 +149,8 @@
                         <x-slot:headerActions>
                             <x-table-density-toggle />
                         </x-slot:headerActions>
-                        <table class="w-full border-collapse text-left text-sm">
-                            <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
+                        <table class="sicma-academic-table w-full text-left text-sm">
+                            <thead class="sticky top-0 z-20 border-b border-border bg-page text-xs font-semibold text-muted">
                                 <tr>
                                     <th scope="col" class="w-32 px-4 py-3">Kode MK</th>
                                     <th scope="col" class="px-4 py-3">Nama Mata Kuliah</th>
@@ -132,26 +159,30 @@
                                     <th scope="col" class="w-36 px-4 py-3 text-right">Aksi</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-border">
+                            <tbody class="bg-surface">
                                 @forelse ($courses as $course)
                                     @php
-                                        $searchStr = mb_strtolower($course->code.' '.$course->name.' '.($course->study_program ?? ''));
+                                        $prodiShort = \App\Models\Academic\ClassGroup::shortProgram($course->study_program);
+                                        $prodiBadgeClass = match ($prodiShort) {
+                                            'PTIK' => 'border-primary/25 bg-primary-soft text-primary',
+                                            'TEKOM' => 'border-emerald-300/70 bg-emerald-50 text-emerald-800',
+                                            default => 'border-border bg-page text-muted',
+                                        };
+                                        $searchStr = mb_strtolower($course->code.' '.$course->name.' '.($course->study_program ?? '').' '.$prodiShort);
                                         $isOffered = $course->active_offerings_count > 0;
                                         $hasAnyOfferings = $course->offerings_count > 0;
                                         $statusKey = $isOffered ? 'ditawarkan' : 'belum';
-                                        $prodiShort = match ($course->study_program) {
-                                            'Pendidikan Teknik Informatika dan Komputer' => 'PTIK',
-                                            'Teknik Komputer' => 'TEKOM',
-                                            default => $course->study_program ?: 'Semua Prodi',
-                                        };
-                                        $trackLabel = \App\Models\Academic\Course::TRACKS[$course->track ?? 'regular'] ?? null;
+                                        $courseTrack = $course->track ?? 'regular';
+                                        $trackLabel = \App\Models\Academic\Course::TRACKS[$courseTrack] ?? null;
                                     @endphp
                                     <tr data-search="{{ $searchStr }}"
                                         data-status="{{ $statusKey }}"
                                         data-sks="{{ $course->sks }}"
                                         data-sem="{{ $course->semester ?? '' }}"
-                                        x-show="isRowMatch($el.dataset.search, $el.dataset.status, $el.dataset.sks, $el.dataset.sem)"
-                                        class="border-b border-border transition hover:bg-primary-soft/20">
+                                        data-prodi="{{ $prodiShort }}"
+                                        data-track="{{ $courseTrack }}"
+                                        x-show="isRowMatch($el.dataset.search, $el.dataset.status, $el.dataset.sks, $el.dataset.sem, $el.dataset.prodi, $el.dataset.track)"
+                                        class="sicma-table-row">
 
                                         {{-- Kode MK --}}
                                         <td class="px-4 py-3">
@@ -166,16 +197,27 @@
                                                 <div class="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">
                                                     <i data-lucide="book-open" class="size-3.5"></i>
                                                 </div>
-                                                <div class="flex flex-col">
+                                                <div class="flex flex-col gap-1">
                                                     <span class="font-semibold text-ink">{{ $course->name }}</span>
-                                                    @if ($course->semester || $course->study_program || $course->curriculum)
-                                                        <span class="text-[11px] text-muted">
+                                                    <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                                        <span title="{{ $course->study_program ?: 'Semua Prodi' }}"
+                                                              class="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide {{ $prodiBadgeClass }}">
                                                             {{ $prodiShort }}
-                                                            @if ($course->semester) · Smt {{ $course->semester }} @endif
-                                                            @if ($course->track && $course->track !== 'regular' && $trackLabel) · {{ $trackLabel }} @endif
-                                                            @if ($course->curriculum) · Kur. {{ $course->curriculum }} @endif
                                                         </span>
-                                                    @endif
+                                                        @if ($course->semester)
+                                                            <span class="inline-flex items-center rounded-full border border-border bg-page px-2 py-0.5 text-[10px] font-semibold text-ink">
+                                                                Smt {{ $course->semester }}
+                                                            </span>
+                                                        @endif
+                                                        @if ($course->track && $course->track !== 'regular' && $trackLabel)
+                                                            <span class="inline-flex items-center rounded-full border border-amber-300/70 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                                                {{ $trackLabel }}
+                                                            </span>
+                                                        @endif
+                                                        @if ($course->curriculum)
+                                                            <span class="text-muted">Kur. {{ $course->curriculum }}</span>
+                                                        @endif
+                                                    </div>
                                                 </div>
                                             </div>
                                         </td>

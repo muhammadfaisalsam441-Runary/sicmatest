@@ -99,6 +99,59 @@
     .sicma-safe-bottom {
         padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
     }
+
+    .sicma-academic-table {
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+
+    .sicma-academic-table thead {
+        z-index: 20;
+    }
+
+    .sicma-academic-table tbody tr.sicma-table-row {
+        position: relative;
+        background-color: var(--color-surface);
+        transition:
+            transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+            background-color 160ms ease,
+            box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .sicma-academic-table tbody tr.sicma-table-row:nth-child(even) {
+        background-color: color-mix(in srgb, var(--color-page) 65%, var(--color-surface));
+    }
+
+    .sicma-academic-table tbody tr.sicma-table-row > td {
+        border-bottom: 1px solid var(--color-border);
+    }
+
+    .sicma-academic-table tbody tr.sicma-table-row:hover {
+        z-index: 10;
+        background-color: #dce7ff;
+        box-shadow:
+            0 8px 20px -6px rgb(5 39 120 / 0.2),
+            0 2px 6px -1px rgb(5 39 120 / 0.12),
+            inset 3px 0 0 0 var(--color-primary);
+    }
+
+    .sicma-academic-table tbody tr.sicma-table-row.sicma-row-selected {
+        background-color: #e3ecff;
+    }
+
+    .sicma-academic-table tbody tr.sicma-table-row.sicma-row-selected:hover {
+        background-color: #cfe0ff;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .sicma-academic-table tbody tr.sicma-table-row:hover {
+            transform: translateY(-2px);
+        }
+
+        [data-bulk-editing="true"] .sicma-academic-table tbody tr.sicma-table-row:hover {
+            transform: none;
+        }
+    }
 }
 
 @layer utilities {

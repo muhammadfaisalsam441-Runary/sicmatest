@@ -16,6 +16,8 @@
                     filterScheduled: '',
                     filterSks: '',
                     filterClass: '',
+                    filterSemester: '',
+                    filterTrack: '',
                     classNamesById: @js($offeringClasses->pluck('name', 'id')),
                     selectedIds: [],
                     visibleIds: @js($offerings->pluck('id')->map(fn ($id) => (int) $id)->values()->all()),
@@ -24,8 +26,27 @@
                     offeringToDelete: { id: null, name: '', deleteUrl: '' },
                     batchDeleteModalOpen: false,
 
+                    shortProdi(val) {
+                        if (!val) return 'Umum';
+                        const upper = String(val).trim().toUpperCase();
+                        if (upper === 'PTIK' || upper === 'PENDIDIKAN TEKNIK INFORMATIKA DAN KOMPUTER') return 'PTIK';
+                        if (upper === 'TEKOM' || upper === 'TEKNIK KOMPUTER') return 'TEKOM';
+                        return val;
+                    },
+
+                    trackLabel(val) {
+                        return {
+                            regular: 'Reguler',
+                            pilihan: 'Pilihan',
+                            es: 'Konsentrasi ES',
+                            jdf: 'Konsentrasi JDF',
+                            sc: 'Konsentrasi SC',
+                            repeat: 'Mengulang',
+                        }[val] || val;
+                    },
+
                     advancedFilterCount() {
-                        return [this.filterProdi, this.filterCohort, this.filterClass, this.filterSks].filter(Boolean).length;
+                        return [this.filterProdi, this.filterCohort, this.filterClass, this.filterSks, this.filterSemester, this.filterTrack].filter(Boolean).length;
                     },
 
                     matches(el) {
@@ -38,6 +59,8 @@
                         if (this.filterScheduled && el.dataset.scheduled !== this.filterScheduled) return false;
                         if (this.filterSks && el.dataset.sks !== this.filterSks) return false;
                         if (this.filterClass && el.dataset.classId !== this.filterClass) return false;
+                        if (this.filterSemester && el.dataset.semester !== this.filterSemester) return false;
+                        if (this.filterTrack && el.dataset.track !== this.filterTrack) return false;
                         return true;
                     },
 
@@ -68,11 +91,13 @@
                         this.filterScheduled = '';
                         this.filterSks = '';
                         this.filterClass = '';
+                        this.filterSemester = '';
+                        this.filterTrack = '';
                         this.updateVisibleCount();
                     },
 
                     hasActiveFilters() {
-                        return !!(this.search.trim() || this.filterProdi || this.filterCohort || this.filterStatus || this.filterScheduled || this.filterSks || this.filterClass);
+                        return !!(this.search.trim() || this.filterProdi || this.filterCohort || this.filterStatus || this.filterScheduled || this.filterSks || this.filterClass || this.filterSemester || this.filterTrack);
                     },
 
                     toggleStatusFilter(val) {
@@ -116,6 +141,8 @@
                     $watch('filterScheduled', () => updateVisibleCount());
                     $watch('filterSks', () => updateVisibleCount());
                     $watch('filterClass', () => updateVisibleCount());
+                    $watch('filterSemester', () => updateVisibleCount());
+                    $watch('filterTrack', () => updateVisibleCount());
                 "
                 class="flex flex-col gap-4 admin-page-stack">
 
@@ -197,11 +224,19 @@
                                 {{-- Chip Filter Lanjutan Aktif --}}
                                 <div x-show="advancedFilterCount() > 0" x-cloak class="flex flex-wrap items-center gap-1.5">
                                     <button type="button" x-show="filterProdi" @click="filterProdi = ''" class="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/60 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary-soft cursor-pointer">
-                                        <span x-text="'Prodi: ' + filterProdi"></span>
+                                        <span x-text="'Prodi: ' + shortProdi(filterProdi)"></span>
                                         <i data-lucide="x" class="size-3" aria-hidden="true"></i>
                                     </button>
                                     <button type="button" x-show="filterCohort" @click="filterCohort = ''" class="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/60 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary-soft cursor-pointer">
                                         <span x-text="'Angkatan ' + filterCohort"></span>
+                                        <i data-lucide="x" class="size-3" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" x-show="filterSemester" @click="filterSemester = ''" class="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/60 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary-soft cursor-pointer">
+                                        <span x-text="'Semester ' + filterSemester"></span>
+                                        <i data-lucide="x" class="size-3" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" x-show="filterTrack" @click="filterTrack = ''" class="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/60 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary-soft cursor-pointer">
+                                        <span x-text="'Jalur: ' + trackLabel(filterTrack)"></span>
                                         <i data-lucide="x" class="size-3" aria-hidden="true"></i>
                                     </button>
                                     <button type="button" x-show="filterClass" @click="filterClass = ''" class="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft/60 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary-soft cursor-pointer">
@@ -233,11 +268,11 @@
                             </div>
 
                             {{-- Drawer Filter Lanjutan --}}
-                            <div x-show="open" x-cloak class="grid grid-cols-1 gap-2 border-t border-border/70 pt-2 sm:grid-cols-2 lg:grid-cols-4">
+                            <div x-show="open" x-cloak class="grid grid-cols-1 gap-2 border-t border-border/70 pt-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                                 <select id="offering-prodi-filter" x-model="filterProdi" aria-label="Filter Program Studi" class="w-full rounded-control border border-border bg-surface px-3 py-1.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
-                                    <option value="">Semua Program Studi</option>
+                                    <option value="">Semua Prodi</option>
                                     @foreach ($offeringPrograms as $prog)
-                                        <option value="{{ $prog }}">{{ $prog }}</option>
+                                        <option value="{{ $prog }}">{{ \App\Models\Academic\ClassGroup::shortProgram($prog) }}</option>
                                     @endforeach
                                 </select>
 
@@ -246,6 +281,23 @@
                                     @foreach ($offeringCohorts as $cohort)
                                         <option value="{{ $cohort }}">Angkatan {{ $cohort }}</option>
                                     @endforeach
+                                </select>
+
+                                <select id="offering-semester-filter" x-model="filterSemester" aria-label="Filter Semester" class="w-full rounded-control border border-border bg-surface px-3 py-1.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
+                                    <option value="">Semua Semester</option>
+                                    @foreach ($offeringSemesters ?? [] as $semVal)
+                                        <option value="{{ $semVal }}">Semester {{ $semVal }}</option>
+                                    @endforeach
+                                </select>
+
+                                <select id="offering-track-filter" x-model="filterTrack" aria-label="Filter Jalur Penawaran" class="w-full rounded-control border border-border bg-surface px-3 py-1.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
+                                    <option value="">Semua Jalur</option>
+                                    <option value="regular">Reguler</option>
+                                    <option value="pilihan">Pilihan</option>
+                                    <option value="es">Konsentrasi ES</option>
+                                    <option value="jdf">Konsentrasi JDF</option>
+                                    <option value="sc">Konsentrasi SC</option>
+                                    <option value="repeat">Mengulang</option>
                                 </select>
 
                                 <select id="offering-class-filter" x-model="filterClass" aria-label="Filter Kelas Spesifik" class="w-full rounded-control border border-border bg-surface px-3 py-1.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
@@ -270,8 +322,8 @@
                             <x-slot:headerActions>
                                 <x-table-density-toggle />
                             </x-slot:headerActions>
-                            <table class="w-full border-collapse text-left text-sm">
-                                <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
+                            <table class="sicma-academic-table w-full text-left text-sm">
+                                <thead class="sticky top-0 z-20 border-b border-border bg-page text-xs font-semibold text-muted">
                                     <tr>
                                         <th scope="col" class="w-10 px-4 py-3 text-center">
                                             <input type="checkbox"
@@ -288,11 +340,18 @@
                                         <th scope="col" class="px-4 py-3 text-right">Aksi</th>
                                     </tr>
                                 </thead>
-                                <tbody class="divide-y divide-border">
+                                <tbody class="bg-surface">
                                     @forelse ($offerings as $offering)
                                         @php
                                             $lecturerNames = $offering->teachingAssignments->pluck('lecturer.name')->implode(' ');
-                                            $offeringSearchText = mb_strtolower($offering->classGroup->name.' '.$offering->classGroup->study_program.' '.$offering->classGroup->cohort_year.' '.$offering->course->code.' '.$offering->course->name.' '.$lecturerNames);
+                                            $shortProdi = \App\Models\Academic\ClassGroup::shortProgram($offering->classGroup->study_program);
+                                            $prodiBadgeClass = match ($shortProdi) {
+                                                'PTIK' => 'border-primary/25 bg-primary-soft text-primary',
+                                                'TEKOM' => 'border-emerald-300/70 bg-emerald-50 text-emerald-800',
+                                                default => 'border-border bg-page text-muted',
+                                            };
+                                            $offeringTrack = $offering->classGroup->isRepeat() ? 'repeat' : ($offering->course->track ?? $offering->classGroup->courseTrack());
+                                            $offeringSearchText = mb_strtolower($offering->classGroup->name.' '.$offering->classGroup->study_program.' '.$shortProdi.' '.$offering->classGroup->cohort_year.' '.$offering->course->code.' '.$offering->course->name.' '.$lecturerNames);
                                             $isAssigned = $offering->teachingAssignments->isNotEmpty();
                                             $isScheduled = $offering->scheduleSessions->isNotEmpty();
                                         @endphp
@@ -303,9 +362,11 @@
                                             data-scheduled="{{ $isScheduled ? 'scheduled' : 'unscheduled' }}"
                                             data-sks="{{ (int) $offering->course->sks }}"
                                             data-class-id="{{ $offering->classGroup->id }}"
+                                            data-semester="{{ $offering->course->semester ?? '' }}"
+                                            data-track="{{ $offeringTrack }}"
                                             x-show="matches($el)"
-                                            class="border-b border-border transition hover:bg-primary-soft/20"
-                                            :class="{ 'bg-primary-soft/30': selectedIds.includes({{ $offering->id }}) }">
+                                            class="sicma-table-row"
+                                            :class="{ 'sicma-row-selected': selectedIds.includes({{ $offering->id }}) }">
                                             {{-- Checkbox --}}
                                             <td class="px-4 py-3 text-center">
                                                 <input type="checkbox"
@@ -318,11 +379,13 @@
 
                                             {{-- Kelas Rombel --}}
                                             <td class="px-4 py-3">
-                                                <div class="flex flex-col">
+                                                <div class="flex flex-col gap-1">
                                                     <span class="font-bold text-ink text-sm">{{ $offering->classGroup->name }}</span>
-                                                    <div class="flex flex-wrap items-center gap-1 text-xs text-muted">
-                                                        <span>{{ $offering->classGroup->study_program ?? 'Umum' }}</span>
-                                                        <span>•</span>
+                                                    <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                                                        <span title="{{ $offering->classGroup->study_program ?? 'Umum' }}"
+                                                              class="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide {{ $prodiBadgeClass }}">
+                                                            {{ $shortProdi }}
+                                                        </span>
                                                         <span>Angkatan {{ $offering->classGroup->cohort_year ?? '—' }}</span>
                                                     </div>
                                                 </div>
@@ -334,9 +397,16 @@
                                                     <div class="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">
                                                         <i data-lucide="book-open" class="size-3.5"></i>
                                                     </div>
-                                                    <div class="flex flex-col">
+                                                    <div class="flex flex-col gap-0.5">
                                                         <span class="font-bold text-ink text-sm">{{ $offering->course->name }}</span>
-                                                        <span class="font-mono text-xs text-muted">{{ $offering->course->code }}</span>
+                                                        <div class="flex flex-wrap items-center gap-1.5">
+                                                            <span class="font-mono text-xs text-muted">{{ $offering->course->code }}</span>
+                                                            @if ($offering->course->semester)
+                                                                <span class="inline-flex items-center rounded-full border border-border bg-page px-1.5 py-0.5 text-[10px] font-semibold text-ink">
+                                                                    Smt {{ $offering->course->semester }}
+                                                                </span>
+                                                            @endif
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </td>

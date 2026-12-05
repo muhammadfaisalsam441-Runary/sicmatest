@@ -24,6 +24,7 @@
                      @endif
                  "
                  :data-editing="(editMode || batchModalOpen || selectedIds.length > 0) ? 'true' : null"
+                 :data-bulk-editing="editMode ? 'true' : null"
                  @sicma:navigated.document="if (! $event.detail?.failed) { batchModalOpen = false; editMode = false }">
                 <div
                     class="flex flex-col gap-4"
@@ -86,22 +87,32 @@
                             </button>
                         </div>
 
-                        <select id="class-prodi-filter" x-model="prodiFilter" aria-label="Filter Program Studi" class="w-full sm:w-56 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                            <option value="">Semua Program Studi</option>
+                        <select id="class-prodi-filter" x-model="prodiFilter" aria-label="Filter Program Studi" class="w-full sm:w-40 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="">Semua Prodi</option>
                             @foreach ($distinctPrograms ?? [] as $dp)
-                                <option value="{{ $dp }}">{{ $dp }}</option>
+                                <option value="{{ $dp }}">{{ \App\Models\Academic\ClassGroup::shortProgram($dp) }}</option>
                             @endforeach
                         </select>
 
-                        <select id="class-cohort-filter" x-model="cohortFilter" aria-label="Filter Angkatan" class="w-full sm:w-44 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                        <select id="class-cohort-filter" x-model="cohortFilter" aria-label="Filter Angkatan" class="w-full sm:w-40 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
                             <option value="">Semua Angkatan</option>
                             @foreach ($distinctCohorts ?? [] as $cohort)
                                 <option value="{{ $cohort }}">Angkatan {{ $cohort }}</option>
                             @endforeach
                         </select>
 
-                        <button type="button" @click="search = ''; prodiFilter = ''; cohortFilter = ''; statusFilter = 'semua'"
-                                x-show="search !== '' || prodiFilter !== '' || cohortFilter !== '' || statusFilter !== 'semua'"
+                        <select id="class-track-filter" x-model="trackFilter" aria-label="Filter Jenis Kelas" class="w-full sm:w-44 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                            <option value="">Semua Jenis</option>
+                            <option value="regular">Reguler</option>
+                            <option value="es">Konsentrasi ES</option>
+                            <option value="jdf">Konsentrasi JDF</option>
+                            <option value="sc">Konsentrasi SC</option>
+                            <option value="pilihan">Pilihan</option>
+                            <option value="repeat">Mengulang</option>
+                        </select>
+
+                        <button type="button" @click="search = ''; prodiFilter = ''; cohortFilter = ''; trackFilter = ''; statusFilter = 'semua'"
+                                x-show="search !== '' || prodiFilter !== '' || cohortFilter !== '' || trackFilter !== '' || statusFilter !== 'semua'"
                                 x-cloak
                                 class="inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-control border border-border px-3 text-xs font-semibold text-muted hover:text-ink hover:bg-page transition cursor-pointer">
                             <i data-lucide="rotate-ccw" class="size-3.5" aria-hidden="true"></i>
@@ -132,8 +143,8 @@
                                 <span x-text="editMode ? 'Tutup Edit Massal' : 'Edit Massal'"></span>
                             </button>
                         </x-slot:headerActions>
-                        <table class="w-full border-collapse text-left text-sm">
-                            <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
+                        <table class="sicma-academic-table w-full text-left text-sm">
+                            <thead class="sticky top-0 z-20 border-b border-border bg-page text-xs font-semibold text-muted">
                                 <tr>
                                     <th scope="col" class="w-10 px-4 py-3 text-center">
                                         <input type="checkbox"
@@ -152,10 +163,16 @@
                                     <th scope="col" class="px-4 py-3 text-right font-semibold">Aksi</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-border">
+                            <tbody class="bg-surface">
                                 @forelse ($classGroups as $index => $classGroup)
                                     @php
-                                        $searchStr = mb_strtolower($classGroup->name.' '.$classGroup->study_program.' '.$classGroup->cohort_year.' '.$classGroup->code);
+                                        $shortProdi = \App\Models\Academic\ClassGroup::shortProgram($classGroup->study_program);
+                                        $prodiBadgeClass = match ($shortProdi) {
+                                            'PTIK' => 'border-primary/25 bg-primary-soft text-primary',
+                                            'TEKOM' => 'border-emerald-300/70 bg-emerald-50 text-emerald-800',
+                                            default => 'border-border bg-page text-muted',
+                                        };
+                                        $searchStr = mb_strtolower($classGroup->name.' '.$classGroup->study_program.' '.$shortProdi.' '.$classGroup->cohort_year.' '.$classGroup->code);
                                         $needsAttention = $classGroup->student_count === null;
                                         $statusKey = ! $classGroup->is_active ? 'arsip' : ($needsAttention ? 'perlu_dilengkapi' : 'lengkap');
                                     @endphp
@@ -165,8 +182,8 @@
                                         data-prodi="{{ $classGroup->study_program }}"
                                         data-cohort="{{ $classGroup->cohort_year }}"
                                         x-show="isRowVisible({{ $classGroup->id }})"
-                                        class="border-b border-border transition hover:bg-primary-soft/20"
-                                        :class="{ 'bg-primary-soft/30': selectedIds.map(Number).includes({{ $classGroup->id }}) }">
+                                        class="sicma-table-row"
+                                        :class="{ 'sicma-row-selected': selectedIds.map(Number).includes({{ $classGroup->id }}) }">
 
                                         {{-- Checkbox --}}
                                         <td class="px-4 py-3 text-center">
@@ -198,7 +215,11 @@
 
                                         {{-- Program Studi --}}
                                         <td class="px-4 py-3">
-                                            <span x-show="!editMode" class="text-xs text-muted">{{ $classGroup->study_program }}</span>
+                                            <span x-show="!editMode"
+                                                  title="{{ $classGroup->study_program }}"
+                                                  class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold tracking-wide {{ $prodiBadgeClass }}">
+                                                {{ $shortProdi }}
+                                            </span>
                                             <div x-show="editMode" x-cloak>
                                                 <input type="text"
                                                        form="bulkClassForm"

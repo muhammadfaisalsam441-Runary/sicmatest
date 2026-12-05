@@ -93,6 +93,7 @@ class AcademicController extends Controller
         $offeringCohorts = $offerings->pluck('classGroup.cohort_year')->filter()->unique()->sortDesc()->values();
         $offeringClasses = $offerings->pluck('classGroup')->unique('id')->sortBy('name')->values();
         $offeringSksList = $offerings->pluck('course.sks')->filter()->unique()->sort()->values();
+        $offeringSemesters = $offerings->pluck('course.semester')->filter()->unique()->sort()->values();
 
         $classStats = [
             'total' => $classGroups->count(),
@@ -107,8 +108,10 @@ class AcademicController extends Controller
             'name' => $c->name,
             'code' => $c->code,
             'study_program' => $c->study_program,
+            'short_program' => ClassGroup::shortProgram($c->study_program),
             'cohort_year' => $c->cohort_year,
             'student_count' => $c->student_count,
+            'track' => $c->isRepeat() ? 'repeat' : $c->courseTrack(),
             'is_active' => (bool) $c->is_active,
         ]])->all();
 
@@ -131,6 +134,7 @@ class AcademicController extends Controller
             'offeringCohorts' => $offeringCohorts,
             'offeringClasses' => $offeringClasses,
             'offeringSksList' => $offeringSksList,
+            'offeringSemesters' => $offeringSemesters,
             'activeClassesList' => $activeClasses,
             'allCoursesList' => $allCourses,
             'courseOptions' => $allCourses->mapWithKeys(fn (Course $course) => [$course->id => "{$course->code} • {$course->name}"]),

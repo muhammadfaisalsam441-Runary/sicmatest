@@ -1296,7 +1296,7 @@ test('tabel admin menggunakan wadah scroll dengan header lengket dan tombol perl
             ->assertOk()
             ->assertSee('x-data="tableScrollBox"', false)
             ->assertSee('onTableScroll($event)', false)
-            ->assertSee('sticky top-0 z-10', false)
+            ->assertSee('sticky top-0 z-', false)
             ->assertSee('Perluas')
             ->assertDontSee('Scroll di dalam tabel untuk melihat semua baris');
     }

@@ -28,6 +28,11 @@ class SolverPayloadValidator
         $seen = [];
         $fixed = $input['fixed'] ?? [];
         $repeatClasses = $input['repeat_classes'] ?? [];
+        $electiveClasses = $input['elective_classes'] ?? [];
+        $exemptDailyLimitClasses = array_fill_keys([...$repeatClasses, ...$electiveClasses], true);
+        $maxPerDay = $input['max_class_sessions_per_day'] ?? null;
+        $classDayCounts = [];
+        $hasNonLockedAssignment = [];
         $assignedIds = array_column($assignments, 'id');
 
         foreach ($sessions as $id => $session) {
@@ -40,6 +45,17 @@ class SolverPayloadValidator
         foreach ($fixed as $row) {
             foreach ($solver->resources($row, $row['room'], $repeatClasses) as $resource) {
                 $busy[$resource][$row['day']][] = [$row['start'], $row['end']];
+            }
+            if ($maxPerDay !== null) {
+                $this->trackClassDaySession(
+                    $classDayCounts,
+                    $hasNonLockedAssignment,
+                    $row['classes'],
+                    $solver->worlds($row['phase']),
+                    $row['day'],
+                    $exemptDailyLimitClasses,
+                    false,
+                );
             }
         }
 
@@ -77,6 +93,30 @@ class SolverPayloadValidator
             }
 
             $seen[$row['id']] = true;
+
+            if ($maxPerDay !== null) {
+                $this->trackClassDaySession(
+                    $classDayCounts,
+                    $hasNonLockedAssignment,
+                    $session['classes'],
+                    $solver->worlds($session['phase']),
+                    $row['day'],
+                    $exemptDailyLimitClasses,
+                    ! isset($session['locked']),
+                );
+            }
+        }
+
+        if ($maxPerDay !== null) {
+            foreach ($hasNonLockedAssignment as $classId => $worlds) {
+                foreach ($worlds as $world => $days) {
+                    foreach ($days as $day => $_) {
+                        if (($classDayCounts[$classId][$world][$day] ?? 0) > $maxPerDay) {
+                            return false;
+                        }
+                    }
+                }
+            }
         }
 
         return true;
@@ -108,8 +148,14 @@ class SolverPayloadValidator
             }
         }
 
-        foreach (['fixed', 'rooms', 'leaders', 'repeat_classes', 'availability', 'unavailable', 'room_blocks', 'friday_break'] as $key) {
+        foreach (['fixed', 'rooms', 'leaders', 'repeat_classes', 'elective_classes', 'availability', 'unavailable', 'room_blocks', 'friday_break'] as $key) {
             if (isset($input[$key]) && ! is_array($input[$key])) {
+                return false;
+            }
+        }
+
+        foreach (['max_class_sessions_per_day', 'ideal_class_sessions_per_day'] as $key) {
+            if (isset($input[$key]) && (! is_int($input[$key]) || $input[$key] < 1)) {
                 return false;
             }
         }
@@ -120,7 +166,8 @@ class SolverPayloadValidator
 
         if (! $this->ids($input['days']) || array_any($input['days'], fn (int $day): bool => $day > 7)
             || ! $this->ids($input['leaders'] ?? [])
-            || ! $this->ids($input['repeat_classes'] ?? [])) {
+            || ! $this->ids($input['repeat_classes'] ?? [])
+            || ! $this->ids($input['elective_classes'] ?? [])) {
             return false;
         }
 
@@ -213,6 +260,37 @@ class SolverPayloadValidator
     public function validDay(mixed $day): bool
     {
         return is_int($day) && $day >= 1 && $day <= 7;
+    }
+
+    /**
+     * Catat jumlah sesi harian per kelas dan world serta penanda sesi non-locked dari assignments.
+     *
+     * @param  array<int, array<string, array<int, int>>>  $classDayCounts
+     * @param  array<int, array<string, array<int, true>>>  $hasNonLockedAssignment
+     * @param  list<int>  $classes
+     * @param  list<string>  $worlds
+     * @param  array<int, true>  $exemptDailyLimitClasses
+     */
+    private function trackClassDaySession(
+        array &$classDayCounts,
+        array &$hasNonLockedAssignment,
+        array $classes,
+        array $worlds,
+        int $day,
+        array $exemptDailyLimitClasses,
+        bool $isNonLocked,
+    ): void {
+        foreach ($classes as $classId) {
+            if (isset($exemptDailyLimitClasses[$classId])) {
+                continue;
+            }
+            foreach ($worlds as $world) {
+                $classDayCounts[$classId][$world][$day] = ($classDayCounts[$classId][$world][$day] ?? 0) + 1;
+                if ($isNonLocked) {
+                    $hasNonLockedAssignment[$classId][$world][$day] = true;
+                }
+            }
+        }
     }
 
     /**

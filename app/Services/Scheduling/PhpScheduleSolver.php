@@ -21,6 +21,21 @@ class PhpScheduleSolver
     /** @var array<int, true> */
     private array $repeatClasses = [];
 
+    /** @var array<int, true> */
+    private array $electiveClasses = [];
+
+    /** @var array<int, true> */
+    private array $exemptDailyLimitClasses = [];
+
+    private ?int $maxClassSessionsPerDay = null;
+
+    private int $idealClassSessionsPerDay = 2;
+
+    /** @var array<int, array<string, array<int, array<int, true>>>> */
+    private array $classDaySessions = [];
+
+    private int $seed = 0;
+
     private float $deadline = 0;
 
     private float $nextCancellationCheck = 0;
@@ -55,6 +70,10 @@ class PhpScheduleSolver
     {
         $started = $this->clock();
         $this->sessions = $this->domains = $this->placed = $this->busy = $this->repeatClasses = [];
+        $this->electiveClasses = $this->exemptDailyLimitClasses = $this->classDaySessions = [];
+        $this->maxClassSessionsPerDay = null;
+        $this->idealClassSessionsPerDay = 2;
+        $this->seed = 0;
         $this->nodes = 0;
         $this->cancelled = false;
         $this->nextCancellationCheck = 0;
@@ -66,9 +85,14 @@ class PhpScheduleSolver
             return $this->result('MODEL_INVALID', $started, 'Data sesi, slot, hari, ruang, atau ketersediaan tidak valid.');
         }
         $this->repeatClasses = array_fill_keys($input['repeat_classes'] ?? [], true);
+        $this->electiveClasses = array_fill_keys($input['elective_classes'] ?? [], true);
+        $this->exemptDailyLimitClasses = $this->repeatClasses + $this->electiveClasses;
+        $this->maxClassSessionsPerDay = $input['max_class_sessions_per_day'] ?? null;
+        $this->idealClassSessionsPerDay = (int) ($input['ideal_class_sessions_per_day'] ?? 2);
         $this->deadline = $started + (float) ($input['time_limit'] ?? 15);
         $strategy = (string) ($input['strategy'] ?? 'preserve');
         $seed = (int) ($input['seed'] ?? 0);
+        $this->seed = $seed;
         $slots = $input['slots'] ?? [];
         usort($slots, fn (array $a, array $b): int => $a['start'] <=> $b['start']);
 
@@ -81,10 +105,12 @@ class PhpScheduleSolver
 
         $fixedBusy = [];
         foreach ($input['fixed'] ?? [] as $index => $fixed) {
+            $fixedId = -1 - $index;
             $candidate = [$fixed['day'], $fixed['start'], $fixed['end'], $fixed['room'], 0];
             foreach ($this->resources($fixed, $fixed['room']) as $resource) {
-                $fixedBusy[$resource][$fixed['day']][-1 - $index] = $candidate;
+                $fixedBusy[$resource][$fixed['day']][$fixedId] = $candidate;
             }
+            $this->registerClassDaySessions($fixedId, $fixed, $fixed['day']);
         }
         foreach ($this->sessions as $id => $session) {
             if (! isset($session['locked'])) {
@@ -95,7 +121,9 @@ class PhpScheduleSolver
             foreach ($this->resources($session, $room) as $resource) {
                 $fixedBusy[$resource][$lock['day']][$id] = [$lock['day'], $lock['start'], $lock['start'] + $session['duration'], $room, 0];
             }
+            $this->registerClassDaySessions($id, $session, $lock['day']);
         }
+        $fixedClassDaySessions = $this->classDaySessions;
         $this->busy = $fixedBusy;
         foreach ($this->sessions as $id => $session) {
             $options = [];
@@ -182,6 +210,7 @@ class PhpScheduleSolver
             $attempts++;
             $this->placed = [];
             $this->busy = $fixedBusy;
+            $this->classDaySessions = $fixedClassDaySessions;
             foreach ($order as $id) {
                 $this->repairNodeLimit = $this->nodes + 10000;
                 $this->place($id, 0, []);
@@ -196,7 +225,7 @@ class PhpScheduleSolver
                     break;
                 }
             }
-            $cost = array_sum(array_column($this->placed, 4));
+            $cost = $this->totalSolutionCost($this->placed);
             if (count($this->placed) > count($best) || (count($this->placed) === count($best) && $cost < $bestCost)) {
                 $best = $this->placed;
                 $bestCost = $cost;
@@ -332,6 +361,20 @@ class PhpScheduleSolver
     }
 
     /**
+     * Daftar fase dunia (sebelum/sesudah UTS) yang dipengaruhi oleh suatu fase sesi.
+     *
+     * @return list<string>
+     */
+    public function worlds(string $phase): array
+    {
+        return match ($phase) {
+            'before_uts' => ['before'],
+            'after_uts' => ['after'],
+            default => ['before', 'after'],
+        };
+    }
+
+    /**
      * @param  array<string, mixed>  $session
      * @param  list<int>|null  $repeatClassIds
      * @return list<string>
@@ -339,11 +382,7 @@ class PhpScheduleSolver
     public function resources(array $session, ?int $room, ?array $repeatClassIds = null): array
     {
         $repeatSet = $repeatClassIds !== null ? array_fill_keys($repeatClassIds, true) : $this->repeatClasses;
-        $worlds = match ($session['phase']) {
-            'before_uts' => ['before'],
-            'after_uts' => ['after'],
-            default => ['before', 'after'],
-        };
+        $worlds = $this->worlds($session['phase']);
         $keys = [];
         foreach ($worlds as $world) {
             foreach ($session['lecturers'] as $id) {
@@ -394,24 +433,48 @@ class PhpScheduleSolver
         if ($this->expired() || $this->nodes >= $this->repairNodeLimit) {
             return false;
         }
+        $bestCandidate = null;
+        $bestEffectiveCost = PHP_INT_MAX;
         $repairs = [];
         foreach ($this->domains[$id] as $candidate) {
+            if ($bestCandidate !== null && ($this->seed > 0 ? intdiv($candidate[4], 2) * 2 >= $bestEffectiveCost : $candidate[4] >= $bestEffectiveCost)) {
+                break;
+            }
             $this->nodes++;
             if ($this->expired() || $this->nodes >= $this->repairNodeLimit) {
                 return false;
             }
             $blockers = $this->blockers($id, $candidate);
-            if ($blockers === []) {
-                $this->assign($id, $candidate);
+            $dailyViolation = $this->exceedsDailyClassLimit($id, $candidate[0]);
+            if ($blockers === [] && ! $dailyViolation) {
+                $effectiveCost = $candidate[4] + $this->dailySpreadPenalty($this->sessions[$id], $candidate[0]);
+                if ($effectiveCost < $bestEffectiveCost) {
+                    $bestCandidate = $candidate;
+                    $bestEffectiveCost = $effectiveCost;
+                }
+                if ($bestEffectiveCost === 0) {
+                    break;
+                }
 
-                return true;
+                continue;
             }
-            if ($depth > 0 && count($repairs) < 48 && count($blockers) <= 4
-                && ! array_any($blockers, fn (int $other): bool => $other < 0 || isset($this->sessions[$other]['locked']) || in_array($other, $ancestors, true))) {
-                $repairs[] = [$candidate, $blockers];
+            if ($bestCandidate === null && $depth > 0 && count($repairs) < 48) {
+                $dailyBlockers = $dailyViolation ? $this->dailyLimitBlockers($id, $candidate[0], $ancestors, $blockers) : [];
+                if (! $dailyViolation || $dailyBlockers !== []) {
+                    $combined = array_values(array_unique([...$blockers, ...$dailyBlockers]));
+                    if ($combined !== [] && count($combined) <= 4
+                        && ! array_any($combined, fn (int $other): bool => $other < 0 || isset($this->sessions[$other]['locked']) || in_array($other, $ancestors, true))) {
+                        $repairs[] = [$candidate, $combined, $candidate[4] + $this->dailySpreadPenalty($this->sessions[$id], $candidate[0])];
+                    }
+                }
             }
         }
-        usort($repairs, fn (array $a, array $b): int => [count($a[1]), $a[0][4]] <=> [count($b[1]), $b[0][4]]);
+        if ($bestCandidate !== null) {
+            $this->assign($id, $bestCandidate);
+
+            return true;
+        }
+        usort($repairs, fn (array $a, array $b): int => [count($a[1]), $a[2], $a[0][4]] <=> [count($b[1]), $b[2], $b[0][4]]);
         $uniqueRepairs = [];
         $seenBlockers = [];
         foreach ($repairs as $repair) {
@@ -424,6 +487,7 @@ class PhpScheduleSolver
         foreach (array_slice($uniqueRepairs, 0, 12) as [$candidate, $blockers]) {
             $previous = $this->placed;
             $busy = $this->busy;
+            $classDaySessions = $this->classDaySessions;
             foreach ($blockers as $other) {
                 $this->unassign($other);
             }
@@ -440,6 +504,7 @@ class PhpScheduleSolver
             }
             $this->placed = $previous;
             $this->busy = $busy;
+            $this->classDaySessions = $classDaySessions;
         }
 
         return false;
@@ -452,6 +517,7 @@ class PhpScheduleSolver
         foreach ($this->resources($this->sessions[$id], $candidate[3]) as $resource) {
             $this->busy[$resource][$candidate[0]][$id] = $candidate;
         }
+        $this->registerClassDaySessions($id, $this->sessions[$id], $candidate[0]);
     }
 
     private function unassign(int $id): void
@@ -461,6 +527,230 @@ class PhpScheduleSolver
         foreach ($this->resources($this->sessions[$id], $candidate[3]) as $resource) {
             unset($this->busy[$resource][$candidate[0]][$id]);
         }
+        $this->unregisterClassDaySessions($id, $this->sessions[$id], $candidate[0]);
+    }
+
+    /**
+     * Daftarkan sesi ke indeks beban harian kelas per world.
+     *
+     * @param  array<string, mixed>  $session
+     */
+    private function registerClassDaySessions(int $id, array $session, int $day): void
+    {
+        $worlds = $this->worlds($session['phase']);
+        foreach ($session['classes'] as $classId) {
+            if (isset($this->repeatClasses[$classId])) {
+                continue;
+            }
+            foreach ($worlds as $world) {
+                $this->classDaySessions[$classId][$world][$day][$id] = true;
+            }
+        }
+    }
+
+    /**
+     * Hapus sesi dari indeks beban harian kelas per world.
+     *
+     * @param  array<string, mixed>  $session
+     */
+    private function unregisterClassDaySessions(int $id, array $session, int $day): void
+    {
+        $worlds = $this->worlds($session['phase']);
+        foreach ($session['classes'] as $classId) {
+            if (isset($this->repeatClasses[$classId])) {
+                continue;
+            }
+            foreach ($worlds as $world) {
+                unset($this->classDaySessions[$classId][$world][$day][$id]);
+            }
+        }
+    }
+
+    /**
+     * Periksa apakah penempatan sesi pada hari tertentu melampaui batas maksimum MK/hari kelas non-pengecualian.
+     */
+    private function exceedsDailyClassLimit(int $id, int $day): bool
+    {
+        $session = $this->sessions[$id];
+        if ($this->maxClassSessionsPerDay === null || isset($session['locked'])) {
+            return false;
+        }
+
+        $max = $this->maxClassSessionsPerDay;
+        $worlds = $this->worlds($session['phase']);
+        foreach ($session['classes'] as $classId) {
+            if (isset($this->exemptDailyLimitClasses[$classId])) {
+                continue;
+            }
+            foreach ($worlds as $world) {
+                $existing = $this->classDaySessions[$classId][$world][$day] ?? [];
+                $count = count($existing) - (isset($existing[$id]) ? 1 : 0);
+                if ($count >= $max) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Kumpulkan sesi movable yang harus dipindahkan agar batas harian kelas terpenuhi saat repair.
+     *
+     * @param  list<int>  $excluded
+     * @param  list<int>  $alreadyBlocked
+     * @return list<int>
+     */
+    private function dailyLimitBlockers(int $id, int $day, array $excluded = [], array $alreadyBlocked = []): array
+    {
+        $session = $this->sessions[$id];
+        if ($this->maxClassSessionsPerDay === null || isset($session['locked'])) {
+            return [];
+        }
+
+        $max = $this->maxClassSessionsPerDay;
+        $worlds = $this->worlds($session['phase']);
+        $excludedSet = array_flip($excluded);
+        $alreadyBlockedSet = array_flip($alreadyBlocked);
+        $picked = [];
+        $hasViolation = false;
+
+        foreach ($session['classes'] as $classId) {
+            if (isset($this->exemptDailyLimitClasses[$classId])) {
+                continue;
+            }
+            foreach ($worlds as $world) {
+                $existing = $this->classDaySessions[$classId][$world][$day] ?? [];
+                $count = count($existing) - (isset($existing[$id]) ? 1 : 0);
+                if ($count < $max) {
+                    continue;
+                }
+                $hasViolation = true;
+                $needed = $count - $max + 1;
+                $satisfied = 0;
+                $movablePreferred = [];
+                $movableOther = [];
+
+                foreach ($existing as $otherId => $_) {
+                    if ($otherId === $id) {
+                        continue;
+                    }
+                    if (isset($picked[$otherId])) {
+                        $satisfied++;
+
+                        continue;
+                    }
+                    if ($otherId < 0 || isset($this->sessions[$otherId]['locked']) || isset($excludedSet[$otherId])) {
+                        continue;
+                    }
+                    if (isset($alreadyBlockedSet[$otherId])) {
+                        $movablePreferred[] = $otherId;
+                    } else {
+                        $movableOther[] = $otherId;
+                    }
+                }
+
+                $remaining = $needed - $satisfied;
+                if ($remaining <= 0) {
+                    continue;
+                }
+                $candidates = [...$movablePreferred, ...$movableOther];
+                if (count($candidates) < $remaining) {
+                    return [];
+                }
+                foreach (array_slice($candidates, 0, $remaining) as $chosenId) {
+                    $picked[$chosenId] = true;
+                }
+            }
+        }
+
+        return $hasViolation ? array_keys($picked) : [];
+    }
+
+    /**
+     * Hitung penalti sebaran harian kelas untuk penempatan kandidat sesi pada suatu hari.
+     *
+     * @param  array<string, mixed>  $session
+     */
+    private function dailySpreadPenalty(array $session, int $day): int
+    {
+        $worlds = $this->worlds($session['phase']);
+        $sessionId = $session['id'];
+        $hasNonExempt = false;
+        $maxNonExemptPenalty = 0;
+        $maxElectivePenalty = 0;
+
+        foreach ($session['classes'] as $classId) {
+            if (isset($this->repeatClasses[$classId])) {
+                continue;
+            }
+            $isNonExempt = ! isset($this->exemptDailyLimitClasses[$classId]);
+            if ($isNonExempt) {
+                $hasNonExempt = true;
+            }
+            foreach ($worlds as $world) {
+                $existing = $this->classDaySessions[$classId][$world][$day] ?? [];
+                $load = count($existing) - (isset($existing[$sessionId]) ? 1 : 0);
+                if ($isNonExempt) {
+                    $maxNonExemptPenalty = max($maxNonExemptPenalty, $this->spreadStepPenalty($load, false));
+                } elseif (isset($this->electiveClasses[$classId])) {
+                    $maxElectivePenalty = max($maxElectivePenalty, $this->spreadStepPenalty($load, true));
+                }
+            }
+        }
+
+        return $hasNonExempt ? $maxNonExemptPenalty : $maxElectivePenalty;
+    }
+
+    /**
+     * Penalti inkremental penambahan 1 sesi pada kelas yang sudah memiliki beban $load pada hari yang sama.
+     */
+    private function spreadStepPenalty(int $load, bool $isElective): int
+    {
+        if ($load <= 0) {
+            return 0;
+        }
+        if ($isElective) {
+            return match ($load) {
+                1 => 1,
+                2 => 2,
+                default => 4,
+            };
+        }
+        if ($this->maxClassSessionsPerDay !== null && $load >= $this->maxClassSessionsPerDay) {
+            return 80;
+        }
+        if ($load >= $this->idealClassSessionsPerDay) {
+            return 35;
+        }
+
+        return 3;
+    }
+
+    /**
+     * Total biaya solusi meliputi biaya kandidat serta penalti sebaran harian kelas pada susunan final.
+     *
+     * @param  array<int, array<int, mixed>>  $placed
+     */
+    private function totalSolutionCost(array $placed): int
+    {
+        $cost = array_sum(array_column($placed, 4));
+        foreach ($this->classDaySessions as $classId => $worlds) {
+            if (isset($this->repeatClasses[$classId])) {
+                continue;
+            }
+            $isElective = isset($this->electiveClasses[$classId]);
+            foreach ($worlds as $days) {
+                foreach ($days as $sessions) {
+                    $count = count($sessions);
+                    for ($load = 0; $load < $count; $load++) {
+                        $cost += $this->spreadStepPenalty($load, $isElective);
+                    }
+                }
+            }
+        }
+
+        return $cost;
     }
 
     private function clock(): float

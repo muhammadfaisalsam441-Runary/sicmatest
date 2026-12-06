@@ -267,4 +267,221 @@ class PhpScheduleSolverTest extends TestCase
         $this->assertSame(790, $byId[2]);
         $this->assertSame(890, $byId[3]);
     }
+
+    public function test_regular_class_nine_sessions_spread_to_at_most_two_per_day_across_five_days(): void
+    {
+        $solver = new PhpScheduleSolver;
+        $slots = [
+            ['start' => 450, 'end' => 550],
+            ['start' => 550, 'end' => 650],
+            ['start' => 790, 'end' => 890],
+            ['start' => 890, 'end' => 990],
+        ];
+        $sessions = [];
+        for ($i = 1; $i <= 9; $i++) {
+            $sessions[] = $this->session($i, ['duration' => 100, 'lecturers' => [$i], 'classes' => [1]]);
+        }
+
+        $input = $this->input($sessions, [
+            'days' => [1, 2, 3, 4, 5],
+            'slots' => $slots,
+            'rooms' => [['id' => 1, 'capacity' => 40], ['id' => 2, 'capacity' => 40]],
+            'max_class_sessions_per_day' => 3,
+            'ideal_class_sessions_per_day' => 2,
+        ]);
+
+        $result = $solver->solve($input);
+
+        $this->assertSame('FEASIBLE', $result['status']);
+        $this->assertCount(9, $result['assignments']);
+        $this->assertTrue($solver->accepts($input, $result['assignments']));
+
+        $countsByDay = array_count_values(array_column($result['assignments'], 'day'));
+        $this->assertSame(5, count($countsByDay));
+        $this->assertSame(2, max($countsByDay));
+        $this->assertSame([], array_filter($countsByDay, fn (int $count): bool => $count >= 3));
+    }
+
+    public function test_regular_class_is_hard_capped_at_max_sessions_per_day_and_validator_rejects_excess(): void
+    {
+        $solver = new PhpScheduleSolver;
+        $slots = [
+            ['start' => 450, 'end' => 500],
+            ['start' => 500, 'end' => 550],
+            ['start' => 550, 'end' => 600],
+            ['start' => 600, 'end' => 650],
+        ];
+        $sessions = [
+            $this->session(1, ['lecturers' => [1], 'classes' => [1]]),
+            $this->session(2, ['lecturers' => [2], 'classes' => [1]]),
+            $this->session(3, ['lecturers' => [3], 'classes' => [1]]),
+            $this->session(4, ['lecturers' => [4], 'classes' => [1]]),
+        ];
+        $input = $this->input($sessions, [
+            'days' => [1],
+            'slots' => $slots,
+            'max_class_sessions_per_day' => 3,
+            'ideal_class_sessions_per_day' => 2,
+        ]);
+
+        $result = $solver->solve($input);
+
+        $this->assertSame('UNKNOWN', $result['status']);
+        $this->assertCount(3, $result['assignments']);
+        $this->assertCount(1, $result['unplaced']);
+        $this->assertTrue($solver->accepts($input, $result['assignments']));
+
+        $illegalFourInOneDay = [
+            ['id' => 1, 'day' => 1, 'start_minute' => 450, 'end_minute' => 500, 'room_id' => 1],
+            ['id' => 2, 'day' => 1, 'start_minute' => 500, 'end_minute' => 550, 'room_id' => 1],
+            ['id' => 3, 'day' => 1, 'start_minute' => 550, 'end_minute' => 600, 'room_id' => 1],
+            ['id' => 4, 'day' => 1, 'start_minute' => 600, 'end_minute' => 650, 'room_id' => 1],
+        ];
+        $this->assertFalse($solver->accepts($input, $illegalFourInOneDay));
+    }
+
+    public function test_backtracking_repair_moves_session_to_another_day_when_daily_limit_is_full(): void
+    {
+        $solver = new PhpScheduleSolver;
+        $slots = [
+            ['start' => 450, 'end' => 500],
+            ['start' => 500, 'end' => 550],
+            ['start' => 550, 'end' => 600],
+            ['start' => 600, 'end' => 650],
+        ];
+        $sessions = [
+            $this->session(1, ['lecturers' => [1], 'classes' => [1], 'preferred' => ['day' => 1, 'start' => 450, 'room' => 1]]),
+            $this->session(2, ['lecturers' => [2], 'classes' => [1], 'preferred' => ['day' => 1, 'start' => 500, 'room' => 1]]),
+            $this->session(3, ['lecturers' => [3], 'classes' => [1], 'preferred' => ['day' => 1, 'start' => 550, 'room' => 1]]),
+            $this->session(4, ['lecturers' => [4], 'classes' => [1]]),
+        ];
+        $input = $this->input($sessions, [
+            'days' => [1, 2],
+            'slots' => $slots,
+            'max_class_sessions_per_day' => 3,
+            'ideal_class_sessions_per_day' => 3,
+            'availability' => [
+                ['lecturer' => 1, 'type' => 'available', 'day' => 1, 'start' => 450, 'end' => 500],
+                ['lecturer' => 1, 'type' => 'available', 'day' => 2, 'start' => 450, 'end' => 500],
+                ['lecturer' => 2, 'type' => 'available', 'day' => 1, 'start' => 500, 'end' => 550],
+                ['lecturer' => 2, 'type' => 'available', 'day' => 2, 'start' => 500, 'end' => 550],
+                ['lecturer' => 3, 'type' => 'available', 'day' => 1, 'start' => 550, 'end' => 600],
+                ['lecturer' => 3, 'type' => 'available', 'day' => 2, 'start' => 550, 'end' => 600],
+                ['lecturer' => 4, 'type' => 'available', 'day' => 1, 'start' => 450, 'end' => 650],
+            ],
+        ]);
+
+        $result = $solver->solve($input);
+
+        $this->assertSame('FEASIBLE', $result['status']);
+        $this->assertCount(4, $result['assignments']);
+        $this->assertTrue($solver->accepts($input, $result['assignments']));
+        $countsByDay = array_count_values(array_column($result['assignments'], 'day'));
+        $this->assertSame(3, $countsByDay[1]);
+        $this->assertSame(1, $countsByDay[2]);
+    }
+
+    public function test_elective_and_repeat_classes_are_exempt_from_daily_hard_limit(): void
+    {
+        $solver = new PhpScheduleSolver;
+        $slots = [
+            ['start' => 450, 'end' => 500],
+            ['start' => 500, 'end' => 550],
+            ['start' => 550, 'end' => 600],
+            ['start' => 600, 'end' => 650],
+        ];
+
+        foreach (['elective_classes', 'repeat_classes'] as $exemptKey) {
+            $sessions = [
+                $this->session(1, ['lecturers' => [1], 'classes' => [10]]),
+                $this->session(2, ['lecturers' => [2], 'classes' => [10]]),
+                $this->session(3, ['lecturers' => [3], 'classes' => [10]]),
+                $this->session(4, ['lecturers' => [4], 'classes' => [10]]),
+            ];
+            $input = $this->input($sessions, [
+                'days' => [1],
+                'slots' => $slots,
+                $exemptKey => [10],
+                'max_class_sessions_per_day' => 3,
+                'ideal_class_sessions_per_day' => 2,
+            ]);
+
+            $result = $solver->solve($input);
+
+            $this->assertSame('FEASIBLE', $result['status']);
+            $this->assertCount(4, $result['assignments']);
+            $this->assertTrue($solver->accepts($input, $result['assignments']));
+        }
+    }
+
+    public function test_before_and_after_uts_sessions_count_separately_toward_daily_class_limit(): void
+    {
+        $solver = new PhpScheduleSolver;
+        $slots = [
+            ['start' => 450, 'end' => 500],
+            ['start' => 500, 'end' => 550],
+            ['start' => 550, 'end' => 600],
+        ];
+        $sessions = [
+            $this->session(1, ['phase' => 'before_uts', 'lecturers' => [1], 'classes' => [1]]),
+            $this->session(2, ['phase' => 'before_uts', 'lecturers' => [2], 'classes' => [1]]),
+            $this->session(3, ['phase' => 'before_uts', 'lecturers' => [3], 'classes' => [1]]),
+            $this->session(4, ['phase' => 'after_uts', 'lecturers' => [4], 'classes' => [1]]),
+            $this->session(5, ['phase' => 'after_uts', 'lecturers' => [5], 'classes' => [1]]),
+            $this->session(6, ['phase' => 'after_uts', 'lecturers' => [6], 'classes' => [1]]),
+        ];
+        $input = $this->input($sessions, [
+            'days' => [1],
+            'slots' => $slots,
+            'rooms' => [['id' => 1, 'capacity' => 40], ['id' => 2, 'capacity' => 40]],
+            'max_class_sessions_per_day' => 3,
+            'ideal_class_sessions_per_day' => 2,
+        ]);
+
+        $result = $solver->solve($input);
+
+        $this->assertSame('FEASIBLE', $result['status']);
+        $this->assertCount(6, $result['assignments']);
+        $this->assertTrue($solver->accepts($input, $result['assignments']));
+    }
+
+    public function test_daily_limit_validation_and_locked_sessions_bypass_behavior(): void
+    {
+        $solver = new PhpScheduleSolver;
+
+        foreach ([
+            ['elective_classes' => 'invalid'],
+            ['elective_classes' => [0]],
+            ['elective_classes' => [1, 1]],
+            ['max_class_sessions_per_day' => 0],
+            ['max_class_sessions_per_day' => '3'],
+            ['ideal_class_sessions_per_day' => 0],
+            ['ideal_class_sessions_per_day' => -1],
+        ] as $invalid) {
+            $this->assertSame('MODEL_INVALID', $solver->solve($this->input([$this->session(1)], $invalid))['status']);
+        }
+
+        $input = $this->input([
+            $this->session(1, ['lecturers' => [1], 'classes' => [1], 'locked' => ['day' => 1, 'start' => 450, 'room' => 1]]),
+            $this->session(2, ['lecturers' => [2], 'classes' => [1], 'locked' => ['day' => 1, 'start' => 500, 'room' => 1]]),
+            $this->session(3, ['lecturers' => [3], 'classes' => [1], 'locked' => ['day' => 1, 'start' => 550, 'room' => 1]]),
+            $this->session(4, ['lecturers' => [4], 'classes' => [1], 'locked' => ['day' => 1, 'start' => 600, 'room' => 1]]),
+            $this->session(5, ['lecturers' => [5], 'classes' => [2]]),
+        ], [
+            'days' => [1],
+            'slots' => [
+                ['start' => 450, 'end' => 500],
+                ['start' => 500, 'end' => 550],
+                ['start' => 550, 'end' => 600],
+                ['start' => 600, 'end' => 650],
+            ],
+            'rooms' => [['id' => 1, 'capacity' => 40], ['id' => 2, 'capacity' => 40]],
+            'max_class_sessions_per_day' => 3,
+        ]);
+
+        $result = $solver->solve($input);
+
+        $this->assertSame('FEASIBLE', $result['status']);
+        $this->assertTrue($solver->accepts($input, $result['assignments']));
+    }
 }

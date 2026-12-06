@@ -28,7 +28,7 @@ class SolverCostCalculator
             : 0;
 
         $preferenceCost = $preferred === null
-            ? ($freshMode ? 0 : $day)
+            ? 0
             : (int) ($preferred['day'] !== $day) * 6
                 + (int) ($preferred['start'] !== $start) * 3
                 + (int) ($preferred['room'] !== $room) * 2;

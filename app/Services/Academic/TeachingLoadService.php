@@ -19,62 +19,106 @@ class TeachingLoadService
     /**
      * @return Collection<int, array{lecturer: Lecturer, target: float|null, max: float|null, assigned: float, pending: int, meeting_sks: int, pending_phases: int, remaining: float|null, status: string, tone: string}>
      */
-    public function summary(Period $period): Collection
+    public function summary(Period $period, bool $includeZeroLoad = false): Collection
     {
         $assignments = TeachingAssignment::query()
             ->whereHas('courseOffering', fn ($query) => $query->whereBelongsTo($period))
+            ->whereHas('lecturer')
             ->with(['courseOffering.course', 'courseOffering.teachingAssignments', 'lecturer.loadTargets' => fn ($query) => $query->whereBelongsTo($period)])
             ->get();
 
-        return $assignments->groupBy('lecturer_id')->map(function (Collection $rows): array {
-            $lecturer = $rows->first()->lecturer;
-            $target = $lecturer->loadTargets->first();
-            $assigned = 0.0;
-            $pending = 0;
-            $meetingSks = 0;
-            $pendingPhases = 0;
+        $summary = $assignments
+            ->groupBy('lecturer_id')
+            ->filter(fn (Collection $rows): bool => $rows->first()?->lecturer !== null)
+            ->map(function (Collection $rows): array {
+                /** @var Lecturer $lecturer */
+                $lecturer = $rows->first()->lecturer;
+                $target = $lecturer->loadTargets->first();
+                $assigned = 0.0;
+                $pending = 0;
+                $meetingSks = 0;
+                $pendingPhases = 0;
 
-            foreach ($rows->unique('course_offering_id') as $assignment) {
-                $credit = $this->semesterSks($assignment->courseOffering);
-                $phaseLoad = $this->meetingSks($assignment);
+                foreach ($rows->unique('course_offering_id') as $assignment) {
+                    $credit = $this->semesterSks($assignment->courseOffering);
+                    $phaseLoad = $this->meetingSks($assignment);
 
-                if ($credit === null) {
-                    $pending++;
-                } else {
-                    $assigned += $credit;
+                    if ($credit === null) {
+                        $pending++;
+                    } else {
+                        $assigned += $credit;
+                    }
+
+                    if ($phaseLoad === null) {
+                        $pendingPhases++;
+                    } else {
+                        $meetingSks += $phaseLoad;
+                    }
                 }
 
-                if ($phaseLoad === null) {
-                    $pendingPhases++;
-                } else {
-                    $meetingSks += $phaseLoad;
-                }
+                $targetSks = $target?->target_sks !== null ? (float) $target->target_sks : null;
+                $maxSks = $target?->max_sks !== null ? (float) $target->max_sks : null;
+
+                return $this->formatSummaryRow($lecturer, $targetSks, $maxSks, $assigned, $pending, $meetingSks, $pendingPhases);
+            });
+
+        if ($includeZeroLoad) {
+            $assignedIds = $summary->keys()->all();
+            $idleLecturers = Lecturer::query()
+                ->where('is_active', true)
+                ->when($assignedIds !== [], fn ($query) => $query->whereNotIn('id', $assignedIds))
+                ->with(['loadTargets' => fn ($query) => $query->whereBelongsTo($period)])
+                ->orderBy('name')
+                ->get();
+
+            foreach ($idleLecturers as $lecturer) {
+                $target = $lecturer->loadTargets->first();
+                $targetSks = $target?->target_sks !== null ? (float) $target->target_sks : null;
+                $maxSks = $target?->max_sks !== null ? (float) $target->max_sks : null;
+
+                $summary->put(
+                    $lecturer->id,
+                    $this->formatSummaryRow($lecturer, $targetSks, $maxSks, 0.0, 0, 0, 0),
+                );
             }
+        }
 
-            $targetSks = $target?->target_sks !== null ? (int) $target->target_sks : null;
-            $maxSks = $target?->max_sks !== null ? (int) $target->max_sks : null;
+        return $summary->sortBy(fn (array $row): string => $row['lecturer']->name)->values();
+    }
 
-            [$status, $tone] = match (true) {
-                $maxSks !== null && $assigned > $maxSks => ['Melebihi maksimum', 'danger'],
-                $targetSks === null => ['Beban: menunggu kebijakan jurusan', 'neutral'],
-                abs($assigned - $targetSks) < 0.01 => ['Sesuai target', 'success'],
-                $assigned > $targetSks => ['Di atas target; dalam maksimum', 'warning'],
-                default => ['Di bawah target', 'primary'],
-            };
+    /**
+     * @return array{lecturer: Lecturer, target: float|null, max: float|null, assigned: float, pending: int, meeting_sks: int, pending_phases: int, remaining: float|null, status: string, tone: string}
+     */
+    private function formatSummaryRow(
+        Lecturer $lecturer,
+        ?float $targetSks,
+        ?float $maxSks,
+        float $assigned,
+        int $pending,
+        int $meetingSks,
+        int $pendingPhases,
+    ): array {
+        [$status, $tone] = match (true) {
+            $maxSks !== null && $assigned > $maxSks => ['Melebihi maksimum', 'danger'],
+            $targetSks === null && $assigned === 0.0 => ['Belum ada beban', 'neutral'],
+            $targetSks === null => ['Beban: menunggu kebijakan jurusan', 'neutral'],
+            abs($assigned - $targetSks) < 0.01 => ['Sesuai target', 'success'],
+            $assigned > $targetSks => ['Di atas target; dalam maksimum', 'warning'],
+            default => ['Di bawah target', 'primary'],
+        };
 
-            return [
-                'lecturer' => $lecturer,
-                'target' => $targetSks,
-                'max' => $maxSks,
-                'assigned' => $assigned,
-                'pending' => $pending,
-                'meeting_sks' => $meetingSks,
-                'pending_phases' => $pendingPhases,
-                'remaining' => $maxSks !== null ? $maxSks - $assigned : null,
-                'status' => $status,
-                'tone' => $tone,
-            ];
-        })->sortBy(fn (array $row): string => $row['lecturer']->name)->values();
+        return [
+            'lecturer' => $lecturer,
+            'target' => $targetSks,
+            'max' => $maxSks,
+            'assigned' => $assigned,
+            'pending' => $pending,
+            'meeting_sks' => $meetingSks,
+            'pending_phases' => $pendingPhases,
+            'remaining' => $maxSks !== null ? round($maxSks - $assigned, 2) : null,
+            'status' => $status,
+            'tone' => $tone,
+        ];
     }
 
     /**

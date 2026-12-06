@@ -36,18 +36,27 @@
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-border">
-                    @forelse ($loads as $load)
-                        <tr x-show="!lecturerSearch || @js(strtolower($load['lecturer']->name)).includes(lecturerSearch.toLowerCase())">
+                    @php
+                        $formatLoadNumber = static function (?float $value): string {
+                            if ($value === null) {
+                                return '—';
+                            }
+
+                            return rtrim(rtrim(number_format($value, 2, '.', ''), '0'), '.');
+                        };
+                    @endphp
+                    @forelse ($rekapRows as $load)
+                        <tr x-show="!lecturerSearch.trim() || @js(strtolower($load['lecturer']->name)).includes(lecturerSearch.trim().toLowerCase())">
                             <td class="px-4 py-2.5 font-medium text-ink">{{ $load['lecturer']->name }}</td>
                             <td class="px-3 py-2.5 text-center font-semibold text-ink">
-                                {{ $load['assigned'] }}
+                                {{ $formatLoadNumber((float) $load['assigned']) }}
                                 @if ($load['pending'] > 0)
                                     <span class="block text-[10px] font-normal text-muted">+{{ $load['pending'] }} pending</span>
                                 @endif
                             </td>
-                            <td class="px-3 py-2.5 text-center">{{ $load['target'] ?? '—' }}</td>
-                            <td class="px-3 py-2.5 text-center">{{ $load['max'] ?? '—' }}</td>
-                            <td class="px-3 py-2.5 text-center">{{ $load['remaining'] ?? '—' }}</td>
+                            <td class="px-3 py-2.5 text-center">{{ $formatLoadNumber($load['target']) }}</td>
+                            <td class="px-3 py-2.5 text-center">{{ $formatLoadNumber($load['max']) }}</td>
+                            <td class="px-3 py-2.5 text-center">{{ $formatLoadNumber($load['remaining']) }}</td>
                             <td class="px-4 py-2.5">
                                 <x-status-badge :variant="$load['tone']">{{ $load['status'] }}</x-status-badge>
                             </td>
@@ -60,9 +69,16 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-8 text-center text-muted">Belum ada pembagian mengajar.</td>
+                            <td colspan="7" class="py-8 text-center text-muted">Belum ada data dosen aktif untuk direkap.</td>
                         </tr>
                     @endforelse
+                    @if ($rekapRows->isNotEmpty())
+                        <tr x-show="!hasMatchingRekapRows" x-cloak>
+                            <td colspan="7" class="py-8 text-center text-muted">
+                                Tidak ditemukan dosen yang cocok dengan pencarian "<span class="font-medium text-ink" x-text="lecturerSearch.trim()"></span>".
+                            </td>
+                        </tr>
+                    @endif
                 </tbody>
             </table>
         </div>

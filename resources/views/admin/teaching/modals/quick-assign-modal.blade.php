@@ -2,7 +2,7 @@
 <div x-show="quickModalOpen" x-cloak data-modal-name="quick-assign-modal"
      role="dialog" aria-modal="true" aria-labelledby="quick-assign-modal-title"
      class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div class="absolute inset-0 bg-ink/80 backdrop-blur-sm" @click="quickModalOpen = false"></div>
+    <div class="absolute inset-0 bg-ink/80 backdrop-blur-sm" @click="closeQuickModal()"></div>
     <div class="relative flex max-h-[90vh] w-full max-w-xl flex-col overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl">
         <div class="flex items-start justify-between border-b border-border pb-3">
             <div>
@@ -15,7 +15,7 @@
                     </template>
                 </p>
             </div>
-            <button type="button" @click="quickModalOpen = false" aria-label="Tutup" class="cursor-pointer rounded p-1 text-muted hover:text-ink">
+            <button type="button" @click="closeQuickModal()" aria-label="Tutup" class="cursor-pointer rounded p-1 text-muted hover:text-ink">
                 <i data-lucide="x" class="size-5" aria-hidden="true"></i>
             </button>
         </div>
@@ -27,7 +27,7 @@
                     <span class="text-xs font-semibold text-ink">Tim Pengajar Saat Ini</span>
                     <button type="button"
                             x-show="!activeOffering.team || activeOffering.team.length < 2"
-                            @click="switchToCreate('partner')"
+                            @click="switchToCreate()"
                             class="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary-soft px-2 py-1 text-[11px] font-semibold text-primary transition hover:bg-primary hover:text-white">
                         <span>+ Tambah Anggota Baru</span>
                     </button>
@@ -112,15 +112,18 @@
             </template>
             <input type="hidden" name="form" value="quick_assign">
             <input type="hidden" name="course_offering_id" :value="activeOffering.id">
+            <input type="hidden" name="editing_assignment_id" :value="editingAssignmentId ?? ''">
 
-            @if ($errors->any() && old('form') !== 'batch_assign')
-                <x-alert variant="danger" title="Penugasan belum dapat disimpan">
-                    <ul class="list-disc space-y-0.5 pl-4 text-xs">
-                        @foreach ($errors->all() as $error)
-                            <li>{{ $error }}</li>
-                        @endforeach
-                    </ul>
-                </x-alert>
+            @if ($errors->any() && old('form') === 'quick_assign')
+                <div x-show="showQuickErrors" x-cloak>
+                    <x-alert variant="danger" title="Penugasan belum dapat disimpan">
+                        <ul class="list-disc space-y-0.5 pl-4 text-xs">
+                            @foreach ($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                            @endforeach
+                        </ul>
+                    </x-alert>
+                </div>
             @endif
 
             <div x-show="!editingAssignmentId && activeOffering.team && activeOffering.team.length >= 2"
@@ -130,9 +133,9 @@
             </div>
 
             <fieldset x-show="editingAssignmentId || !activeOffering.team || activeOffering.team.length < 2"
-                      :disabled="!editingAssignmentId && activeOffering.team && activeOffering.team.length >= 2"
+                      :disabled="isEditingLocked || (!editingAssignmentId && activeOffering.team && activeOffering.team.length >= 2)"
                       class="flex flex-col gap-4">
-                <div x-show="(activeOffering.team || []).some((m) => Number(m.id) === Number(editingAssignmentId) && m.is_locked)"
+                <div x-show="isEditingLocked"
                      x-cloak
                      class="rounded-lg border border-warning/40 bg-warning-soft/50 px-3 py-2 text-xs text-warning-ink">
                     Penugasan ini sedang terkunci. Buka kunci pada daftar tim di atas untuk mengubahnya.
@@ -158,6 +161,13 @@
 
                     <select id="quick-lecturer-id" name="lecturer_id" x-model="quickLecturerId" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
                         <option value="">-- Pilih Dosen Pengajar --</option>
+                        <template x-if="currentUnlistedLecturer">
+                            <optgroup label="Dosen Saat Ini (Nonaktif)">
+                                <option :value="String(currentUnlistedLecturer.id)"
+                                        :selected="String(currentUnlistedLecturer.id) === String(quickLecturerId)"
+                                        x-text="`${currentUnlistedLecturer.name} — Nonaktif`"></option>
+                            </optgroup>
+                        </template>
                         <template x-if="quickLecturers.length > 0">
                             <optgroup label="Dosen Pengampu Mata Kuliah Ini (Rekomendasi)">
                                 <template x-for="lecturer in quickLecturers" :key="'rec-' + lecturer.id">
@@ -202,10 +212,10 @@
             </fieldset>
 
             <div class="mt-2 flex items-center justify-end gap-2 border-t border-border pt-4">
-                <x-button variant="secondary" type="button" @click="quickModalOpen = false">Batal</x-button>
+                <x-button variant="secondary" type="button" x-on:click="closeQuickModal()">Batal</x-button>
                 <x-button variant="primary" type="submit" icon="check"
                           x-show="editingAssignmentId || !activeOffering.team || activeOffering.team.length < 2"
-                          x-bind:disabled="(activeOffering.team || []).some((m) => Number(m.id) === Number(editingAssignmentId) && m.is_locked)">
+                          x-bind:disabled="isEditingLocked">
                     <span x-text="editingAssignmentId ? 'Simpan Perubahan' : 'Simpan Penugasan'"></span>
                 </x-button>
             </div>

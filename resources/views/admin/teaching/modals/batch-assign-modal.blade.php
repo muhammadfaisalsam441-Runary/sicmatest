@@ -2,14 +2,14 @@
 <div x-show="batchModalOpen" x-cloak data-modal-name="batch-assign-modal"
      role="dialog" aria-modal="true" aria-labelledby="batch-assign-modal-title"
      class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div class="absolute inset-0 bg-ink/80 backdrop-blur-sm" @click="batchModalOpen = false"></div>
+    <div class="absolute inset-0 bg-ink/80 backdrop-blur-sm" @click="closeBatchModal()"></div>
     <div class="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl">
         <div class="flex items-start justify-between border-b border-border pb-3">
             <div>
                 <span class="text-xs font-semibold text-primary">Penyesuaian Massal</span>
                 <h3 id="batch-assign-modal-title" class="text-lg font-bold text-ink">Tugaskan Dosen (<span class="text-primary" x-text="selectedIds.length"></span> Kelas Terpilih)</h3>
             </div>
-            <button type="button" @click="batchModalOpen = false" aria-label="Tutup" class="cursor-pointer rounded p-1 text-muted hover:text-ink">
+            <button type="button" @click="closeBatchModal()" aria-label="Tutup" class="cursor-pointer rounded p-1 text-muted hover:text-ink">
                 <i data-lucide="x" class="size-5" aria-hidden="true"></i>
             </button>
         </div>
@@ -21,14 +21,16 @@
                 <input type="hidden" name="offering_ids[]" :value="id">
             </template>
 
-            @if ($errors->any() && old('form') !== 'quick_assign')
-                <x-alert variant="danger" title="Penugasan massal belum dapat disimpan">
-                    <ul class="list-disc space-y-0.5 pl-4 text-xs">
-                        @foreach ($errors->all() as $error)
-                            <li>{{ $error }}</li>
-                        @endforeach
-                    </ul>
-                </x-alert>
+            @if ($errors->any() && old('form') === 'batch_assign')
+                <div x-show="showBatchErrors" x-cloak>
+                    <x-alert variant="danger" title="Penugasan massal belum dapat disimpan">
+                        <ul class="list-disc space-y-0.5 pl-4 text-xs">
+                            @foreach ($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                            @endforeach
+                        </ul>
+                    </x-alert>
+                </div>
             @endif
 
             <div class="rounded-lg border border-primary/20 bg-primary-soft/40 p-3 text-xs text-ink">
@@ -37,7 +39,7 @@
 
             <div>
                 <label for="batch-lecturer-id" class="mb-1 block text-xs font-medium text-muted">Pilih Dosen <span class="text-danger">*</span></label>
-                <select id="batch-lecturer-id" name="lecturer_id" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                <select id="batch-lecturer-id" name="lecturer_id" x-model="batchLecturerId" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
                     <option value="">-- Pilih Dosen Terverifikasi --</option>
                     @foreach ($lecturerOptionsEnriched as $lec)
                         <option value="{{ $lec['id'] }}">
@@ -50,14 +52,14 @@
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                     <label for="batch-role" class="mb-1 block text-xs font-medium text-muted">Peran Dosen</label>
-                    <select id="batch-role" name="role" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                    <select id="batch-role" name="role" x-model="batchRole" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
                         <option value="lead">Pengampu (Utama)</option>
                         <option value="partner">Mitra (Pendamping)</option>
                     </select>
                 </div>
                 <div>
                     <label for="batch-phase" class="mb-1 block text-xs font-medium text-muted">Periode Mengajar</label>
-                    <select id="batch-phase" name="phase" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                    <select id="batch-phase" name="phase" x-model="batchPhase" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
                         <option value="full">Satu semester penuh</option>
                         <option value="before_uts">Pertemuan 1–7 (sampai UTS)</option>
                         <option value="after_uts">Pertemuan 8–14 (sampai UAS)</option>
@@ -71,7 +73,7 @@
             </div>
 
             <div class="mt-2 flex items-center justify-end gap-2 border-t border-border pt-4">
-                <x-button variant="secondary" type="button" @click="batchModalOpen = false">Batal</x-button>
+                <x-button variant="secondary" type="button" x-on:click="closeBatchModal()">Batal</x-button>
                 <x-button variant="primary" type="submit" icon="check">Terapkan ke Kelas Terpilih</x-button>
             </div>
         </form>

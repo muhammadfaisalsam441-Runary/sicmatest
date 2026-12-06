@@ -243,6 +243,10 @@ class TeachingAllocationService
             $warnings[] = "{$unfilledLeadCount} kelas belum memiliki dosen pengampu karena belum tersedia dosen layak dengan sisa kapasitas SKS. Periksa daftar mata kuliah serta target dan maksimum SKS dosen di Data Dosen.";
         }
 
+        if ($mode === self::MODE_REBUILD && $replacedAssignmentIds !== [] && $assigns === []) {
+            $warnings[] = 'Mode Susun Ulang dari Awal tidak dapat diterapkan karena tidak ada penugasan baru yang dapat diisi untuk menggantikan penugasan saat ini.';
+        }
+
         // Haluskan pemerataan beban pada usulan penugasan baru (terutama pada mode Susun Ulang dari Awal).
         if (count($assigns) > 1) {
             $maxSmoothPasses = min(count($assigns), 400);
@@ -511,10 +515,15 @@ class TeachingAllocationService
         return DB::transaction(function () use ($fingerprint, $mode, $fillPartners): array {
             $period = Period::query()->active()->lockForUpdate()->firstOrFail();
             $plan = $this->preview($period, lock: true, mode: $mode, fillPartners: $fillPartners);
-            $hasChanges = $plan['replaced_assignment_ids'] !== []
-                || $plan['assigns'] !== []
-                || $plan['moves'] !== []
-                || $plan['trims'] !== [];
+            if ($mode === self::MODE_REBUILD && $plan['assigns'] === []) {
+                throw ValidationException::withMessages([
+                    'fingerprint' => 'Mode Susun Ulang dari Awal dibatalkan karena tidak ada penugasan baru yang dapat diisi. Periksa kelayakan, verifikasi, dan target SKS dosen terlebih dahulu.',
+                ]);
+            }
+
+            $hasChanges = $mode === self::MODE_REBUILD
+                ? $plan['assigns'] !== []
+                : ($plan['assigns'] !== [] || $plan['moves'] !== [] || $plan['trims'] !== []);
 
             if (! $hasChanges || ! hash_equals($plan['fingerprint'], $fingerprint)) {
                 throw ValidationException::withMessages(['fingerprint' => 'Data pembagian berubah. Hitung ulang dan tinjau usulan terbaru.']);
@@ -569,14 +578,7 @@ class TeachingAllocationService
                 }
             }
 
-            $assignments = TeachingAssignment::query()->whereKey(collect($plan['moves'])->pluck('assignment_ids')->flatten()->all())->get()->keyBy('id');
-            foreach ($plan['moves'] as $move) {
-                foreach ($move['assignment_ids'] as $id) {
-                    $assignment = $assignments[$id];
-                    $assignment->update(['lecturer_id' => $move['to']]);
-                    $this->audit->log('teaching_assignment.reallocated', $assignment, ['lecturer_id' => $move['from']], ['lecturer_id' => $move['to']]);
-                }
-            }
+            $this->applyMoves($plan['moves']);
 
             $draft = null;
             if ($plan['affected_sessions'] > 0) {
@@ -618,6 +620,100 @@ class TeachingAllocationService
                 'draft_id' => $draft?->id,
             ];
         }, attempts: 3);
+    }
+
+    /**
+     * Terapkan perpindahan penugasan secara aman terhadap unique constraint (offering, lecturer, phase),
+     * termasuk perpindahan berantai (B -> A, A -> C) maupun pertukaran siklus (A <-> B) pada penawaran yang sama.
+     *
+     * @param  list<array{offering_id: int, from: int, to: int, assignment_ids: list<int>}>  $moves
+     */
+    private function applyMoves(array $moves): void
+    {
+        if ($moves === []) {
+            return;
+        }
+
+        $allAssignmentIds = collect($moves)->pluck('assignment_ids')->flatten()->all();
+        /** @var Collection<int, TeachingAssignment> $assignments */
+        $assignments = TeachingAssignment::query()->whereKey($allAssignmentIds)->get()->keyBy('id');
+
+        /** @var array<int, list<array{offering_id: int, from: int, to: int, assignment_ids: list<int>}>> $movesByOffering */
+        $movesByOffering = [];
+        foreach ($moves as $move) {
+            $movesByOffering[$move['offering_id']][] = $move;
+        }
+
+        foreach ($movesByOffering as $offeringMoves) {
+            $pending = $offeringMoves;
+            /** @var list<array{move: array{offering_id: int, from: int, to: int, assignment_ids: list<int>}, snapshots: list<array<string, mixed>>}> $staged */
+            $staged = [];
+
+            while ($pending !== []) {
+                $occupiedFrom = [];
+                foreach ($pending as $move) {
+                    $occupiedFrom[$move['from']] = true;
+                }
+
+                $progressed = false;
+                $remaining = [];
+
+                foreach ($pending as $move) {
+                    if (! isset($occupiedFrom[$move['to']])) {
+                        foreach ($move['assignment_ids'] as $id) {
+                            $assignment = $assignments[$id];
+                            $assignment->update(['lecturer_id' => $move['to']]);
+                            $this->audit->log(
+                                'teaching_assignment.reallocated',
+                                $assignment,
+                                ['lecturer_id' => $move['from']],
+                                ['lecturer_id' => $move['to']],
+                            );
+                        }
+                        $progressed = true;
+                    } else {
+                        $remaining[] = $move;
+                    }
+                }
+
+                if (! $progressed) {
+                    // Pecah siklus (mis. A -> B dan B -> A pada penawaran sama) dengan menyimpan sementara baris pertama lalu memasukkannya kembali dengan ID asli.
+                    $cycleBreaker = array_shift($remaining);
+                    $snapshots = [];
+                    foreach ($cycleBreaker['assignment_ids'] as $id) {
+                        $assignment = $assignments[$id];
+                        $snapshots[] = [
+                            'id' => $assignment->id,
+                            'course_offering_id' => $assignment->course_offering_id,
+                            'lecturer_id' => $cycleBreaker['to'],
+                            'role' => $assignment->role->value,
+                            'credited_sks' => $assignment->credited_sks,
+                            'phase' => $assignment->phase->value,
+                            'is_locked' => $assignment->is_locked,
+                            'created_at' => $assignment->created_at,
+                            'updated_at' => now(),
+                        ];
+                        $assignment->delete();
+                    }
+                    $staged[] = ['move' => $cycleBreaker, 'snapshots' => $snapshots];
+                }
+
+                $pending = $remaining;
+            }
+
+            foreach ($staged as $entry) {
+                foreach ($entry['snapshots'] as $snapshot) {
+                    DB::table('teaching_assignments')->insert($snapshot);
+                    $restored = TeachingAssignment::query()->findOrFail($snapshot['id']);
+                    $this->audit->log(
+                        'teaching_assignment.reallocated',
+                        $restored,
+                        ['lecturer_id' => $entry['move']['from']],
+                        ['lecturer_id' => $entry['move']['to']],
+                    );
+                }
+            }
+        }
     }
 
     /**

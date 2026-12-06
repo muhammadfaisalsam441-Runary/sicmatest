@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\LecturerProfileStatus;
 use App\Enums\SessionPhase;
 use App\Enums\TeachingRole;
-use App\Exceptions\DomainException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\TeachingAssignmentRequest;
 use App\Models\Academic\ClassGroup;
@@ -24,6 +23,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\ViewErrorBag;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -45,7 +46,8 @@ class TeachingAssignmentController extends Controller
         $period = Period::query()->active()->first();
         $keyword = trim((string) $request->query('q'));
         $filter = (string) $request->query('filter', 'semua');
-        $prodi = (string) $request->query('prodi');
+        $rawProdi = trim((string) $request->query('prodi'));
+        $prodi = $rawProdi !== '' ? (ClassGroup::normalizedProgram($rawProdi) ?? $rawProdi) : '';
         $semester = trim((string) $request->query('semester'));
         $sort = in_array((string) $request->query('sort'), self::SORTS, true) ? (string) $request->query('sort') : 'class';
         $dir = $request->query('dir') === 'desc' ? 'desc' : 'asc';
@@ -54,10 +56,9 @@ class TeachingAssignmentController extends Controller
             $perPage = 25;
         }
 
-        $periodYear = (int) ($period?->start_date?->format('Y') ?? 2026);
-        $isGanjil = $period ? ! str_contains(strtolower($period->name), 'genap') : true;
+        ['year' => $periodYear, 'is_ganjil' => $isGanjil] = $this->resolvePeriodTerm($period);
 
-        $semesterOptions = $this->semesterOptions($periodYear, $isGanjil);
+        $semesterOptions = $this->semesterOptions($period, $periodYear, $isGanjil);
 
         $selectedId = $request->integer('penawaran');
 
@@ -75,29 +76,26 @@ class TeachingAssignmentController extends Controller
 
         $classBlockAlternate = $this->classBlockAlternateMap($offerings->getCollection(), $sort);
 
-        $selected = $selectedId > 0
-            ? CourseOffering::with(['course', 'classGroup', 'teachingAssignments.lecturer'])->find($selectedId)
-            : $offerings->first();
-
         $allLoads = $period ? $loads->summary($period) : collect();
+        $rekapLoads = $period ? $loads->summary($period, includeZeroLoad: true) : collect();
 
         $lecturers = Lecturer::query()
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
 
-        $loadsByLecturerId = $allLoads->keyBy(fn ($item) => $item['lecturer']->id);
+        $loadsByLecturerId = $rekapLoads->keyBy(fn (array $item): int => $item['lecturer']->id);
 
         $lecturerOptionsById = $lecturers->mapWithKeys(function (Lecturer $lecturer) use ($loadsByLecturerId): array {
             $load = $loadsByLecturerId->get($lecturer->id);
-            $assigned = $load['assigned'] ?? 0.0;
+            $assigned = (float) ($load['assigned'] ?? 0.0);
             $max = $load['max'] ?? null;
             $target = $load['target'] ?? null;
             $status = $load['status'] ?? 'Belum ada beban';
             $tone = $load['tone'] ?? 'neutral';
+            $meetingSks = (int) ($load['meeting_sks'] ?? 0);
 
-            $meetingSks = $load['meeting_sks'] ?? 0;
-            $sksInfo = "{$meetingSks} SKS × pertemuan";
+            $sksInfo = $this->formatLecturerSksInfo($assigned, $target, $max, $meetingSks);
 
             return [$lecturer->id => [
                 'id' => $lecturer->id,
@@ -117,15 +115,20 @@ class TeachingAssignmentController extends Controller
         $lecturerOptionsByOffering = collect($instructorIdsByOffering)
             ->map(fn (array $ids): array => $lecturerOptionsById->only($ids)->values()->all());
 
-        $studyPrograms = ClassGroup::query()->whereNotNull('study_program')
+        $studyPrograms = ClassGroup::query()
+            ->whereNotNull('study_program')
+            ->when($period !== null, fn (Builder $query) => $query->whereHas('courseOfferings', fn (Builder $oq) => $oq->whereBelongsTo($period)))
             ->distinct()
-            ->orderBy('study_program')
             ->pluck('study_program')
+            ->map(fn (string $name): ?string => ClassGroup::normalizedProgram($name))
+            ->filter()
+            ->unique()
+            ->sort()
             ->mapWithKeys(fn (string $name): array => [
                 $name => ClassGroup::studyProgramLabel($name),
             ]);
 
-        $baseCountQuery = $this->filteredOfferingsQuery($period, '', $prodi, $semester, $semesterOptions, 'semua', $periodYear, $isGanjil);
+        $baseCountQuery = $this->filteredOfferingsQuery($period, $keyword, $prodi, $semester, $semesterOptions, 'semua', $periodYear, $isGanjil);
         $totalCount = (clone $baseCountQuery)->count();
         $withoutLeadCount = (clone $baseCountQuery)->whereDoesntHave('teachingAssignments', fn ($aq) => $aq->where('role', TeachingRole::Lead))->count();
         $withLeadCount = $totalCount - $withoutLeadCount;
@@ -138,12 +141,14 @@ class TeachingAssignmentController extends Controller
             ->whereHas('teachingAssignments', fn ($aq) => $aq->where('role', TeachingRole::Partner))
             ->count();
 
+        $failedFormState = $this->buildFailedFormState($request, $offerings->getCollection());
+
         return view('admin.teaching.index', [
             'period' => $period,
             'offerings' => $offerings,
             'classBlockAlternate' => $classBlockAlternate,
-            'selected' => $selected,
             'loads' => $allLoads,
+            'rekapLoads' => $rekapLoads,
             'withoutLead' => $withoutLeadCount,
             'withLead' => $withLeadCount,
             'singleTeacherCount' => $singleTeacherCount,
@@ -161,22 +166,27 @@ class TeachingAssignmentController extends Controller
             'lecturerOptionsEnriched' => $lecturerOptionsEnriched,
             'allLecturerOptions' => $lecturerOptionsById->values(),
             'lecturerOptionsByOffering' => $lecturerOptionsByOffering,
+            'failedFormState' => $failedFormState,
         ]);
     }
 
-    public function export(Request $request): StreamedResponse
+    public function export(Request $request): StreamedResponse|RedirectResponse
     {
         $period = Period::query()->active()->first();
+        if ($period === null) {
+            return to_route('admin.teaching.index')->with('error', 'Belum ada semester aktif.');
+        }
+
         $keyword = trim((string) $request->query('q'));
         $filter = (string) $request->query('filter', 'semua');
-        $prodi = (string) $request->query('prodi');
+        $rawProdi = trim((string) $request->query('prodi'));
+        $prodi = $rawProdi !== '' ? (ClassGroup::normalizedProgram($rawProdi) ?? $rawProdi) : '';
         $semester = trim((string) $request->query('semester'));
         $sort = in_array((string) $request->query('sort'), self::SORTS, true) ? (string) $request->query('sort') : 'class';
         $dir = $request->query('dir') === 'desc' ? 'desc' : 'asc';
 
-        $periodYear = (int) ($period?->start_date?->format('Y') ?? 2026);
-        $isGanjil = $period ? ! str_contains(strtolower($period->name), 'genap') : true;
-        $semesterOptions = $this->semesterOptions($periodYear, $isGanjil);
+        ['year' => $periodYear, 'is_ganjil' => $isGanjil] = $this->resolvePeriodTerm($period);
+        $semesterOptions = $this->semesterOptions($period, $periodYear, $isGanjil);
 
         $offerings = $this->applyOfferingSort(
             $this->filteredOfferingsQuery($period, $keyword, $prodi, $semester, $semesterOptions, $filter, $periodYear, $isGanjil)
@@ -188,11 +198,13 @@ class TeachingAssignmentController extends Controller
         )->get();
 
         $rows = $offerings->map(function (CourseOffering $offering): array {
-            $lead = $offering->teachingAssignments->firstWhere('role', TeachingRole::Lead);
-            $partners = $offering->teachingAssignments->where('role', TeachingRole::Partner);
+            $leads = $offering->teachingAssignments->where('role', TeachingRole::Lead)->values();
+            $partners = $offering->teachingAssignments->where('role', TeachingRole::Partner)->values();
+            $distinctCount = $offering->teachingAssignments->pluck('lecturer_id')->unique()->count();
             $schema = match (true) {
-                ! $lead && $partners->isEmpty() => 'Kosong',
-                $partners->isNotEmpty() => 'Team ('.($partners->count() + 1).')',
+                $distinctCount === 0 => 'Kosong',
+                $leads->isEmpty() => "Tanpa Pengampu ({$distinctCount})",
+                $distinctCount >= 2 => "Team ({$distinctCount})",
                 default => 'Tunggal',
             };
 
@@ -203,7 +215,7 @@ class TeachingAssignmentController extends Controller
                 $offering->course->code ?? '',
                 $offering->course->name,
                 $offering->course->sks,
-                $lead?->lecturer?->name ?? ($lead !== null ? 'Dosen dihapus' : ''),
+                $leads->map(fn (TeachingAssignment $l): string => $l->lecturer?->name ?? 'Dosen dihapus')->implode('; '),
                 $partners->map(fn (TeachingAssignment $p): string => $p->lecturer?->name ?? 'Dosen dihapus')->implode('; '),
                 $schema,
             ];
@@ -226,11 +238,11 @@ class TeachingAssignmentController extends Controller
         );
     }
 
-    public function previewAllocation(Request $request, TeachingAllocationService $allocator): View
+    public function previewAllocation(Request $request, TeachingAllocationService $allocator): View|RedirectResponse
     {
         $period = Period::query()->active()->first();
         if ($period === null) {
-            throw new DomainException('NO_ACTIVE_PERIOD', 'Belum ada semester aktif.');
+            return to_route('admin.teaching.index')->with('error', 'Belum ada semester aktif.');
         }
 
         $mode = $request->query('mode') === TeachingAllocationService::MODE_REBUILD
@@ -253,6 +265,10 @@ class TeachingAssignmentController extends Controller
 
     public function applyAllocation(Request $request, TeachingAllocationService $allocator): RedirectResponse
     {
+        if (Period::query()->active()->doesntExist()) {
+            return to_route('admin.teaching.index')->with('error', 'Belum ada semester aktif.');
+        }
+
         $validated = $request->validate([
             'fingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/'],
             'mode' => ['nullable', 'string', Rule::in([TeachingAllocationService::MODE_REBALANCE, TeachingAllocationService::MODE_REBUILD])],
@@ -280,7 +296,7 @@ class TeachingAssignmentController extends Controller
                 $parts[] = "{$assigned} penugasan diisi";
             }
             if ($trimmed > 0) {
-                $parts[] = "{$trimmed} mitra berlebih dirampingkan";
+                $parts[] = "{$trimmed} anggota tim berlebih dirampingkan";
             }
             if ($moved > 0) {
                 $parts[] = "{$moved} penugasan dipindah";
@@ -296,11 +312,11 @@ class TeachingAssignmentController extends Controller
             ->with('toast', ['type' => 'success', 'title' => $title]);
     }
 
-    public function previewPhases(TeachingPhasePlanner $planner): View
+    public function previewPhases(TeachingPhasePlanner $planner): View|RedirectResponse
     {
         $period = Period::query()->active()->first();
         if ($period === null) {
-            throw new DomainException('NO_ACTIVE_PERIOD', 'Belum ada semester aktif.');
+            return to_route('admin.teaching.index')->with('error', 'Belum ada semester aktif.');
         }
 
         return view('admin.teaching.phase-preview', ['period' => $period, 'plan' => $planner->preview($period)]);
@@ -308,6 +324,10 @@ class TeachingAssignmentController extends Controller
 
     public function applyPhases(Request $request, TeachingPhasePlanner $planner): RedirectResponse
     {
+        if (Period::query()->active()->doesntExist()) {
+            return to_route('admin.teaching.index')->with('error', 'Belum ada semester aktif.');
+        }
+
         $validated = $request->validate(['fingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/']]);
         $count = $planner->apply($validated['fingerprint']);
 
@@ -321,54 +341,56 @@ class TeachingAssignmentController extends Controller
     {
         $validated = $request->validated();
 
-        if ($validated['role'] === TeachingRole::Lead->value) {
-            $existingLead = TeachingAssignment::query()
-                ->where('course_offering_id', $validated['course_offering_id'])
-                ->where('role', TeachingRole::Lead)
-                ->first();
+        $outcome = DB::transaction(function () use ($validated): array {
+            if ($validated['role'] === TeachingRole::Lead->value) {
+                $existingLead = TeachingAssignment::query()
+                    ->where('course_offering_id', $validated['course_offering_id'])
+                    ->where('role', TeachingRole::Lead)
+                    ->first();
 
-            if ($existingLead) {
-                if ($existingLead->is_locked) {
-                    return back()->with('error', 'Pengampu utama terkunci. Buka kunci dulu sebelum mengganti pengampu.');
+                if ($existingLead) {
+                    if ($existingLead->is_locked) {
+                        return ['error' => 'Pengampu utama terkunci. Buka kunci dulu sebelum mengganti pengampu.'];
+                    }
+
+                    $before = $existingLead->only(['lecturer_id', 'role', 'phase']);
+                    $existingLead->update([
+                        'lecturer_id' => $validated['lecturer_id'],
+                        'phase' => $validated['phase'],
+                    ]);
+                    $this->audit->log('teaching_assignment.updated', $existingLead, $before, $validated);
+
+                    return ['title' => 'Dosen pengampu utama berhasil diperbarui'];
                 }
+            }
 
-                $before = $existingLead->only(['lecturer_id', 'role', 'phase']);
-                $existingLead->update([
-                    'lecturer_id' => $validated['lecturer_id'],
-                    'phase' => $validated['phase'],
-                ]);
-                $this->audit->log('teaching_assignment.updated', $existingLead, $before, $validated);
+            if ($validated['role'] === TeachingRole::Partner->value) {
+                $hasOtherPartner = TeachingAssignment::query()
+                    ->where('course_offering_id', $validated['course_offering_id'])
+                    ->where('role', TeachingRole::Partner)
+                    ->exists();
 
-                $period = Period::query()->active()->first();
-                if ($period) {
-                    $this->drafts->syncOfferings($period, [$validated['course_offering_id']]);
+                if ($hasOtherPartner) {
+                    return ['error' => 'Satu kelas maksimal memiliki 1 dosen pengampu dan 1 dosen mitra. Edit atau hapus mitra yang ada terlebih dahulu.'];
                 }
-
-                return back()->with('toast', ['type' => 'success', 'title' => 'Dosen pengampu utama berhasil diperbarui']);
             }
+
+            $assignment = TeachingAssignment::create($validated);
+            $this->audit->log('teaching_assignment.created', $assignment, null, $validated);
+
+            return ['title' => 'Pengajar ditambahkan ke tim'];
+        });
+
+        if (isset($outcome['error'])) {
+            return back()->with('error', $outcome['error']);
         }
-
-        if ($validated['role'] === TeachingRole::Partner->value) {
-            $hasOtherPartner = TeachingAssignment::query()
-                ->where('course_offering_id', $validated['course_offering_id'])
-                ->where('role', TeachingRole::Partner)
-                ->where('lecturer_id', '!=', $validated['lecturer_id'])
-                ->exists();
-
-            if ($hasOtherPartner) {
-                return back()->with('error', 'Satu kelas maksimal memiliki 1 dosen pengampu dan 1 dosen mitra. Edit atau hapus mitra yang ada terlebih dahulu.');
-            }
-        }
-
-        $assignment = TeachingAssignment::create($validated);
-        $this->audit->log('teaching_assignment.created', $assignment, null, $validated);
 
         $period = Period::query()->active()->first();
         if ($period) {
             $this->drafts->syncOfferings($period, [$validated['course_offering_id']]);
         }
 
-        return back()->with('toast', ['type' => 'success', 'title' => 'Pengajar ditambahkan ke tim']);
+        return back()->with('toast', ['type' => 'success', 'title' => $outcome['title']]);
     }
 
     public function update(Request $request, TeachingAssignment $assignment): RedirectResponse
@@ -383,61 +405,64 @@ class TeachingAssignmentController extends Controller
                 Rule::exists('lecturers', 'id')->whereNull('deleted_at'),
                 Rule::unique('teaching_assignments')
                     ->ignore($assignment->id)
-                    ->where(fn ($query) => $query
-                        ->where('course_offering_id', $assignment->course_offering_id)
-                        ->where('phase', $request->input('phase', 'full'))
-                    ),
+                    ->where(fn ($query) => $query->where('course_offering_id', $assignment->course_offering_id)),
             ],
             'role' => ['required', Rule::enum(TeachingRole::class)],
             'phase' => ['required', Rule::enum(SessionPhase::class)],
         ], [
-            'lecturer_id.unique' => 'Dosen ini sudah ada di tim pengajar untuk periode tersebut.',
+            'lecturer_id.unique' => 'Dosen ini sudah terdaftar dalam tim pengajar pada kelas ini.',
         ]);
 
-        if ($validated['role'] === TeachingRole::Partner->value) {
-            $hasOtherPartner = TeachingAssignment::query()
-                ->where('course_offering_id', $assignment->course_offering_id)
-                ->where('role', TeachingRole::Partner)
-                ->where('lecturer_id', '!=', $validated['lecturer_id'])
-                ->where('id', '!=', $assignment->id)
-                ->exists();
-
-            if ($hasOtherPartner) {
-                return back()->with('error', 'Satu kelas maksimal memiliki 1 dosen mitra. Edit atau hapus mitra yang ada terlebih dahulu.');
-            }
-        }
-
-        if ($validated['role'] === TeachingRole::Lead->value) {
-            $otherLead = TeachingAssignment::query()
-                ->where('course_offering_id', $assignment->course_offering_id)
-                ->where('id', '!=', $assignment->id)
-                ->where('role', TeachingRole::Lead)
-                ->first();
-
-            if ($otherLead) {
-                if ($otherLead->is_locked) {
-                    return back()->with('error', 'Pengampu utama saat ini sedang terkunci.');
-                }
-
-                $hasExistingPartner = TeachingAssignment::query()
+        $error = DB::transaction(function () use ($assignment, $validated): ?string {
+            if ($validated['role'] === TeachingRole::Partner->value) {
+                $hasOtherPartner = TeachingAssignment::query()
                     ->where('course_offering_id', $assignment->course_offering_id)
                     ->where('role', TeachingRole::Partner)
                     ->where('id', '!=', $assignment->id)
-                    ->where('lecturer_id', '!=', $otherLead->lecturer_id)
                     ->exists();
 
-                if ($hasExistingPartner) {
-                    return back()->with('error', 'Kelas ini sudah memiliki dosen mitra lain. Hapus atau ganti mitra tersebut sebelum menukar peran pengampu.');
+                if ($hasOtherPartner) {
+                    return 'Satu kelas maksimal memiliki 1 dosen mitra. Edit atau hapus mitra yang ada terlebih dahulu.';
                 }
-
-                $otherLead->update(['role' => TeachingRole::Partner]);
             }
+
+            if ($validated['role'] === TeachingRole::Lead->value) {
+                $otherLead = TeachingAssignment::query()
+                    ->where('course_offering_id', $assignment->course_offering_id)
+                    ->where('id', '!=', $assignment->id)
+                    ->where('role', TeachingRole::Lead)
+                    ->first();
+
+                if ($otherLead) {
+                    if ($otherLead->is_locked) {
+                        return 'Pengampu utama saat ini sedang terkunci.';
+                    }
+
+                    $hasExistingPartner = TeachingAssignment::query()
+                        ->where('course_offering_id', $assignment->course_offering_id)
+                        ->where('role', TeachingRole::Partner)
+                        ->where('id', '!=', $assignment->id)
+                        ->exists();
+
+                    if ($hasExistingPartner) {
+                        return 'Kelas ini sudah memiliki dosen mitra lain. Hapus atau ganti mitra tersebut sebelum menukar peran pengampu.';
+                    }
+
+                    $otherLead->update(['role' => TeachingRole::Partner]);
+                }
+            }
+
+            $before = $assignment->only(['lecturer_id', 'role', 'phase']);
+            $assignment->update($validated);
+
+            $this->audit->log('teaching_assignment.updated', $assignment, $before, $validated);
+
+            return null;
+        });
+
+        if ($error !== null) {
+            return back()->with('error', $error);
         }
-
-        $before = $assignment->only(['lecturer_id', 'role', 'phase']);
-        $assignment->update($validated);
-
-        $this->audit->log('teaching_assignment.updated', $assignment, $before, $validated);
 
         $period = Period::query()->active()->first();
         if ($period) {
@@ -452,102 +477,151 @@ class TeachingAssignmentController extends Controller
         $validated = $request->validate([
             'offering_ids' => ['required', 'array', 'min:1'],
             'offering_ids.*' => ['required', 'exists:course_offerings,id'],
-            'lecturer_id' => ['required', 'exists:lecturers,id'],
+            'lecturer_id' => ['required', Rule::exists('lecturers', 'id')->whereNull('deleted_at')],
             'role' => ['required', Rule::enum(TeachingRole::class)],
             'phase' => ['required', Rule::enum(SessionPhase::class)],
         ]);
 
         $lecturer = Lecturer::findOrFail($validated['lecturer_id']);
-        $assignedCount = 0;
-        $skippedPartnerCount = 0;
+        $offeringIds = array_values(array_unique(array_map('intval', $validated['offering_ids'])));
+        $targetLecturerId = (int) $validated['lecturer_id'];
 
-        foreach ($validated['offering_ids'] as $offeringId) {
-            if ($validated['role'] === TeachingRole::Lead->value) {
-                $existingLead = TeachingAssignment::query()
-                    ->where('course_offering_id', $offeringId)
-                    ->where('role', TeachingRole::Lead)
-                    ->first();
+        $result = DB::transaction(function () use ($offeringIds, $targetLecturerId, $validated): array {
+            $assignedCount = 0;
+            $skippedLockedCount = 0;
+            $skippedPartnerCount = 0;
+            $skippedConflictCount = 0;
+            $skippedUnchangedCount = 0;
+            $updatedOfferingIds = [];
 
-                if ($existingLead) {
-                    if ($existingLead->is_locked) {
-                        continue;
-                    }
-
-                    $conflict = TeachingAssignment::query()
+            foreach ($offeringIds as $offeringId) {
+                if ($validated['role'] === TeachingRole::Lead->value) {
+                    $existingLead = TeachingAssignment::query()
                         ->where('course_offering_id', $offeringId)
-                        ->where('id', '!=', $existingLead->id)
-                        ->where('lecturer_id', $validated['lecturer_id'])
-                        ->where('phase', $validated['phase'])
-                        ->exists();
+                        ->where('role', TeachingRole::Lead)
+                        ->first();
 
-                    if (! $conflict) {
+                    if ($existingLead) {
+                        if ($existingLead->is_locked) {
+                            $skippedLockedCount++;
+
+                            continue;
+                        }
+
+                        $conflict = TeachingAssignment::query()
+                            ->where('course_offering_id', $offeringId)
+                            ->where('id', '!=', $existingLead->id)
+                            ->where('lecturer_id', $targetLecturerId)
+                            ->exists();
+
+                        if ($conflict) {
+                            $skippedConflictCount++;
+
+                            continue;
+                        }
+
+                        if ((int) $existingLead->lecturer_id === $targetLecturerId && $existingLead->phase->value === $validated['phase']) {
+                            $skippedUnchangedCount++;
+
+                            continue;
+                        }
+
                         $before = $existingLead->only(['lecturer_id', 'role', 'phase']);
                         $existingLead->update([
-                            'lecturer_id' => $validated['lecturer_id'],
+                            'lecturer_id' => $targetLecturerId,
                             'phase' => $validated['phase'],
                         ]);
                         $this->audit->log('teaching_assignment.updated', $existingLead, $before, $existingLead->toArray());
                         $assignedCount++;
+                        $updatedOfferingIds[] = $offeringId;
+
+                        continue;
+                    }
+                }
+
+                $existingForLecturer = TeachingAssignment::query()
+                    ->where('course_offering_id', $offeringId)
+                    ->where('lecturer_id', $targetLecturerId)
+                    ->first();
+
+                if ($existingForLecturer) {
+                    if ($existingForLecturer->role->value === $validated['role'] && $existingForLecturer->phase->value === $validated['phase']) {
+                        $skippedUnchangedCount++;
+                    } else {
+                        $skippedConflictCount++;
                     }
 
                     continue;
                 }
-            }
 
-            if ($validated['role'] === TeachingRole::Partner->value) {
-                $hasOtherPartner = TeachingAssignment::query()
-                    ->where('course_offering_id', $offeringId)
-                    ->where('role', TeachingRole::Partner)
-                    ->where('lecturer_id', '!=', $validated['lecturer_id'])
-                    ->exists();
+                if ($validated['role'] === TeachingRole::Partner->value) {
+                    $hasOtherPartner = TeachingAssignment::query()
+                        ->where('course_offering_id', $offeringId)
+                        ->where('role', TeachingRole::Partner)
+                        ->exists();
 
-                if ($hasOtherPartner) {
-                    $skippedPartnerCount++;
+                    if ($hasOtherPartner) {
+                        $skippedPartnerCount++;
 
-                    continue;
+                        continue;
+                    }
                 }
-            }
 
-            $exists = TeachingAssignment::query()
-                ->where('course_offering_id', $offeringId)
-                ->where('lecturer_id', $validated['lecturer_id'])
-                ->where('phase', $validated['phase'])
-                ->exists();
-
-            if (! $exists) {
                 $assignment = TeachingAssignment::create([
                     'course_offering_id' => $offeringId,
-                    'lecturer_id' => $validated['lecturer_id'],
+                    'lecturer_id' => $targetLecturerId,
                     'role' => $validated['role'],
                     'phase' => $validated['phase'],
                 ]);
 
                 $this->audit->log('teaching_assignment.created', $assignment, null, $assignment->toArray());
                 $assignedCount++;
+                $updatedOfferingIds[] = $offeringId;
             }
-        }
+
+            return [
+                'assigned' => $assignedCount,
+                'locked' => $skippedLockedCount,
+                'partner' => $skippedPartnerCount,
+                'conflict' => $skippedConflictCount,
+                'unchanged' => $skippedUnchangedCount,
+                'updated_offering_ids' => $updatedOfferingIds,
+            ];
+        });
 
         $period = Period::query()->active()->first();
-        if ($period && $assignedCount > 0) {
-            $this->drafts->syncOfferings($period, $validated['offering_ids']);
+        if ($period !== null && $result['updated_offering_ids'] !== []) {
+            $this->drafts->syncOfferings($period, $result['updated_offering_ids']);
         }
 
-        if ($assignedCount === 0) {
-            $message = $skippedPartnerCount > 0
-                ? "{$skippedPartnerCount} kelas dilewati karena sudah memiliki 1 dosen mitra (maksimal 1 pengampu dan 1 mitra)."
-                : 'Semua kelas terpilih sudah memiliki penugasan yang sama, bentrok fase, atau pengampunya terkunci.';
+        $skipParts = [];
+        if ($result['locked'] > 0) {
+            $skipParts[] = "{$result['locked']} kelas terkunci";
+        }
+        if ($result['partner'] > 0) {
+            $skipParts[] = "{$result['partner']} kelas sudah memiliki 1 dosen mitra";
+        }
+        if ($result['conflict'] > 0) {
+            $skipParts[] = "{$result['conflict']} kelas sudah memuat dosen ini pada peran/fase lain";
+        }
+        if ($result['unchanged'] > 0) {
+            $skipParts[] = "{$result['unchanged']} kelas tidak berubah";
+        }
 
+        $skipMessage = $skipParts !== [] ? 'Dilewati: '.implode(', ', $skipParts).'.' : null;
+
+        if ($result['assigned'] === 0) {
             return back()->with('toast', [
                 'type' => 'warning',
                 'title' => 'Tidak ada kelas yang diperbarui',
-                'message' => $message,
+                'message' => $skipMessage ?? 'Semua kelas terpilih sudah memiliki penugasan yang sama, bentrok, atau pengampunya terkunci.',
             ]);
         }
 
         return back()->with('toast', [
             'type' => 'success',
-            'title' => "{$assignedCount} kelas berhasil ditugaskan ke {$lecturer->name}",
-            ...($skippedPartnerCount > 0 ? ['message' => "{$skippedPartnerCount} kelas dilewati karena sudah memiliki 1 dosen mitra."] : []),
+            'title' => "{$result['assigned']} kelas berhasil ditugaskan ke {$lecturer->name}",
+            ...($skipMessage !== null ? ['message' => $skipMessage] : []),
         ]);
     }
 
@@ -578,12 +652,137 @@ class TeachingAssignmentController extends Controller
     }
 
     /**
+     * Urai tahun ajaran awal dan jenis semester (Ganjil/Genap) dari periode aktif.
+     *
+     * @return array{year: int, is_ganjil: bool}
+     */
+    private function resolvePeriodTerm(?Period $period): array
+    {
+        $parsed = $period?->parsedTerm();
+        if ($parsed !== null) {
+            return [
+                'year' => $parsed['year'],
+                'is_ganjil' => $parsed['term'] === 'ganjil',
+            ];
+        }
+
+        return [
+            'year' => (int) ($period?->start_date?->format('Y') ?? now()->year),
+            'is_ganjil' => $period ? ! str_contains(strtolower($period->name), 'genap') : true,
+        ];
+    }
+
+    /**
+     * Format informasi ringkas beban SKS dosen untuk dropdown pemilihan dosen.
+     */
+    private function formatLecturerSksInfo(float $assigned, ?float $target, ?float $max, int $meetingSks): string
+    {
+        $assignedText = $this->formatSksNumber($assigned);
+        $base = match (true) {
+            $target !== null && $max !== null => "{$assignedText}/{$this->formatSksNumber($target)} SKS • maks {$this->formatSksNumber($max)}",
+            $max !== null => "{$assignedText} SKS • maks {$this->formatSksNumber($max)}",
+            $target !== null => "{$assignedText}/{$this->formatSksNumber($target)} SKS",
+            default => "{$assignedText} SKS",
+        };
+
+        if ($meetingSks > 0) {
+            return "{$base} • {$meetingSks} SKS×pert.";
+        }
+
+        return $base;
+    }
+
+    private function formatSksNumber(float $value): string
+    {
+        $formatted = number_format($value, 2, '.', '');
+
+        return rtrim(rtrim($formatted, '0'), '.');
+    }
+
+    /**
+     * Pulihkan state modal Quick Assign / Batch Assign saat validasi gagal agar error tampil inline di modal.
+     *
+     * @param  Collection<int, CourseOffering>  $pageOfferings
+     * @return array<string, mixed>|null
+     */
+    private function buildFailedFormState(Request $request, Collection $pageOfferings): ?array
+    {
+        $errors = $request->session()->get('errors');
+        if (! $errors instanceof ViewErrorBag || ! $errors->any()) {
+            return null;
+        }
+
+        $oldForm = (string) $request->old('form', '');
+        if ($oldForm === 'batch_assign') {
+            $selectedIds = array_values(array_unique(array_filter(
+                array_map('intval', (array) $request->old('offering_ids', [])),
+                static fn (int $id): bool => $id > 0,
+            )));
+
+            return [
+                'form' => 'batch_assign',
+                'selectedIds' => $selectedIds,
+                'lecturerId' => (string) $request->old('lecturer_id', ''),
+                'role' => (string) $request->old('role', TeachingRole::Lead->value),
+                'phase' => (string) $request->old('phase', SessionPhase::Full->value),
+            ];
+        }
+
+        if ($oldForm === 'quick_assign') {
+            $offeringId = (int) $request->old('course_offering_id', 0);
+            if ($offeringId <= 0) {
+                return null;
+            }
+
+            /** @var CourseOffering|null $offering */
+            $offering = $pageOfferings->firstWhere('id', $offeringId)
+                ?? CourseOffering::with(['course', 'classGroup', 'teachingAssignments.lecturer'])->find($offeringId);
+
+            if ($offering === null) {
+                return null;
+            }
+
+            $team = $offering->teachingAssignments->map(fn (TeachingAssignment $assignment): array => [
+                'id' => $assignment->id,
+                'lecturer_id' => $assignment->lecturer_id,
+                'lecturer_name' => $assignment->lecturer?->name ?? 'Dosen dihapus',
+                'lecturer_is_active' => (bool) ($assignment->lecturer?->is_active ?? false),
+                'role' => $assignment->role->value,
+                'role_label' => $assignment->role === TeachingRole::Lead ? 'Pengampu' : 'Mitra',
+                'phase' => $assignment->phase->value,
+                'phase_label' => $assignment->phaseLabel(),
+                'is_locked' => (bool) $assignment->is_locked,
+            ])->values()->all();
+
+            $editingId = (int) $request->old('editing_assignment_id', 0);
+
+            return [
+                'form' => 'quick_assign',
+                'editingAssignmentId' => $editingId > 0 ? $editingId : null,
+                'lecturerId' => (string) $request->old('lecturer_id', ''),
+                'phase' => (string) $request->old('phase', SessionPhase::Full->value),
+                'offering' => [
+                    'id' => $offering->id,
+                    'course' => $offering->course->name,
+                    'classGroup' => $offering->classGroup->name,
+                    'sks' => $offering->course->sks,
+                    'role' => (string) $request->old('role', TeachingRole::Lead->value),
+                    'team' => $team,
+                ],
+            ];
+        }
+
+        return null;
+    }
+
+    /**
      * @return Collection<int, array{value: string, cohort: int, label: string}>
      */
-    private function semesterOptions(int $periodYear, bool $isGanjil): Collection
+    private function semesterOptions(?Period $period, int $periodYear, bool $isGanjil): Collection
     {
         $cohorts = ClassGroup::query()
             ->whereNotNull('cohort_year')
+            ->when($period !== null, fn (Builder $query) => $query->whereHas('courseOfferings', fn (Builder $oq) => $oq->whereBelongsTo($period)))
             ->distinct()
             ->orderByDesc('cohort_year')
             ->pluck('cohort_year');
@@ -591,6 +790,14 @@ class TeachingAssignmentController extends Controller
         return $cohorts->map(function (int $cohort) use ($periodYear, $isGanjil): array {
             $diff = $periodYear - $cohort;
             $sem = ($diff * 2) + ($isGanjil ? 1 : 2);
+            if ($sem < 1) {
+                return [
+                    'value' => (string) $cohort,
+                    'cohort' => $cohort,
+                    'label' => "Angkatan {$cohort}",
+                ];
+            }
+
             if ($sem <= 8) {
                 return [
                     'value' => (string) $sem,
@@ -649,9 +856,14 @@ class TeachingAssignmentController extends Controller
                 $query->whereHas('classGroup', fn ($gq) => $gq->where('cohort_year', $matchedOpt['cohort']));
             } elseif (is_numeric($semester) && (int) $semester >= 2000) {
                 $query->whereHas('classGroup', fn ($gq) => $gq->where('cohort_year', (int) $semester));
-            } elseif (is_numeric($semester)) {
-                $cohort = $periodYear - intdiv((int) $semester - ($isGanjil ? 1 : 2), 2);
-                $query->whereHas('classGroup', fn ($gq) => $gq->where('cohort_year', $cohort));
+            } elseif (is_numeric($semester) && (int) $semester >= 1) {
+                $offset = (int) $semester - ($isGanjil ? 1 : 2);
+                if ($offset < 0 || $offset % 2 !== 0) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $cohort = $periodYear - intdiv($offset, 2);
+                    $query->whereHas('classGroup', fn ($gq) => $gq->where('cohort_year', $cohort));
+                }
             }
         }
 

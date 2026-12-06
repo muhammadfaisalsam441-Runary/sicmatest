@@ -12,23 +12,20 @@
 @section('content')
     @php
         $allLecturersList = ($allLecturerOptions ?? $lecturerOptionsEnriched)->values()->all();
+        $rekapRows = $rekapLoads ?? $loads;
+        $rekapLecturerNames = $rekapRows->map(fn (array $load): string => strtolower($load['lecturer']->name))->values()->all();
         $singleCount = $singleTeacherCount ?? 0;
         $teamCount = $teamTeacherCount ?? 0;
         $lockUrlTemplate = route('admin.teaching.lock', ['assignment' => '__ID__']);
         $destroyUrlTemplate = route('admin.teaching.destroy', ['assignment' => '__ID__']);
         $updateUrlTemplate = route('admin.teaching.update', ['assignment' => '__ID__']);
     @endphp
-    <div class="flex flex-col gap-4 admin-page-stack"
-         x-data="teachingManager(@js($offerings->pluck('id')->all()), @js($lecturerOptionsByOffering), @js($allLecturersList))"
-         x-effect="document.body.classList.toggle('overflow-hidden', quickModalOpen || batchModalOpen || rekapModalOpen)"
-         :data-editing="(quickModalOpen || batchModalOpen || rekapModalOpen || selectedIds.length > 0) ? 'true' : null"
-         @keydown.escape.window="if (quickModalOpen) { quickModalOpen = false } else if (batchModalOpen) { batchModalOpen = false } else if (rekapModalOpen) { rekapModalOpen = false }"
-         @sicma:navigated.document="if (! $event.detail?.failed) { quickModalOpen = false; batchModalOpen = false; rekapModalOpen = false; }">
+    <div class="flex flex-col gap-4 admin-page-stack">
         <x-page-header title="Pembagian mengajar dan beban SKS">
             @if ($period)
                 <x-slot:actions>
                     <x-button variant="secondary" size="sm" icon="download" :href="route('admin.teaching.export', request()->only(['filter', 'prodi', 'semester', 'q', 'sort', 'dir']))" download>Unduh CSV</x-button>
-                    <x-button variant="secondary" size="sm" icon="chart-column-increasing" @click="rekapModalOpen = true">Rekap Beban SKS Dosen</x-button>
+                    <x-button variant="secondary" size="sm" icon="chart-column-increasing" x-on:click="$dispatch('open-rekap-modal')">Rekap Beban SKS Dosen</x-button>
                 </x-slot:actions>
             @endif
         </x-page-header>
@@ -44,11 +41,13 @@
             <x-schedule-steps :current="2" />
         </x-card>
 
-        <x-tabs size="sm" :items="[
-            ['label' => 'Penugasan Dosen & SKS', 'href' => route('admin.teaching.index'), 'active' => true],
-            ['label' => 'Bagi Beban Otomatis', 'href' => route('admin.teaching.allocation.preview'), 'active' => false],
-            ['label' => 'Atur Fase Pertemuan (UTS/UAS)', 'href' => route('admin.teaching.phases.preview'), 'active' => false],
-        ]" />
+        @if ($period)
+            <x-tabs size="sm" :items="[
+                ['label' => 'Penugasan Dosen & SKS', 'href' => route('admin.teaching.index'), 'active' => true],
+                ['label' => 'Bagi Beban Otomatis', 'href' => route('admin.teaching.allocation.preview'), 'active' => false],
+                ['label' => 'Atur Fase Pertemuan (UTS/UAS)', 'href' => route('admin.teaching.phases.preview'), 'active' => false],
+            ]" />
+        @endif
 
         @if (! $period)
             <x-empty-state title="Belum ada semester aktif" message="Atur semester di Data Akademik lebih dulu untuk mengelola pembagian mengajar." icon="calendar" />
@@ -161,7 +160,16 @@
                     <x-button variant="secondary" size="sm" icon="rotate-ccw" :href="route('admin.teaching.index')" title="Reset Filter" class="shrink-0">Reset</x-button>
                 @endif
             </form>
+
             {{-- TABEL GRID DATA-HEAVY (SPREADSHEET-LIKE - MENYATU DENGAN FILTER) --}}
+            <div class="flex flex-col gap-3"
+                 x-data="teachingManager(@js($offerings->pluck('id')->all()), @js($lecturerOptionsByOffering), @js($allLecturersList), @js($failedFormState ?? null), @js($rekapLecturerNames))"
+                 x-effect="document.body.classList.toggle('overflow-hidden', quickModalOpen || batchModalOpen || rekapModalOpen)"
+                 :data-editing="(quickModalOpen || batchModalOpen || rekapModalOpen || selectedIds.length > 0) ? 'true' : null"
+                 x-on:keydown.escape.window="if (quickModalOpen) { closeQuickModal() } else if (batchModalOpen) { closeBatchModal() } else if (rekapModalOpen) { rekapModalOpen = false }"
+                 x-on:open-rekap-modal.window="rekapModalOpen = true"
+                 x-on:open-modal.window="handleOpenModalEvent($event.detail)"
+                 x-on:sicma:navigated.document="if (! $event.detail?.failed) { closeQuickModal(); closeBatchModal(); rekapModalOpen = false; }">
             <x-table-scroll>
                 <x-slot:title>{{ number_format($offerings->total()) }} penawaran • {{ $period->name }}</x-slot:title>
                 <x-slot:headerActions>
@@ -190,12 +198,15 @@
                     <tbody class="divide-y divide-border">
                         @forelse ($offerings as $offering)
                             @php
-                                $leadAssignment = $offering->teachingAssignments->firstWhere('role.value', 'lead');
-                                $partnerAssignments = $offering->teachingAssignments->where('role.value', 'partner')->values();
+                                $leadAssignments = $offering->teachingAssignments->where('role', TeachingRole::Lead)->values();
+                                $leadAssignment = $leadAssignments->first();
+                                $partnerAssignments = $offering->teachingAssignments->where('role', TeachingRole::Partner)->values();
+                                $distinctLecturerCount = $offering->teachingAssignments->pluck('lecturer_id')->unique()->count();
                                 $teamPayload = $offering->teachingAssignments->map(fn ($a) => [
                                     'id' => $a->id,
                                     'lecturer_id' => $a->lecturer_id,
                                     'lecturer_name' => $a->lecturer?->name ?? 'Dosen dihapus',
+                                    'lecturer_is_active' => (bool) ($a->lecturer?->is_active ?? false),
                                     'role' => $a->role->value,
                                     'role_label' => $a->role === TeachingRole::Lead ? 'Pengampu' : 'Mitra',
                                     'phase' => $a->phase->value,
@@ -274,24 +285,36 @@
 
                                 {{-- Dosen Pengampu (SKS) --}}
                                 <td class="px-4 py-3">
-                                    @if ($leadAssignment)
-                                        <div class="flex items-center gap-1.5 flex-wrap">
-                                            @if ($leadAssignment->is_locked)
-                                                <span class="font-semibold text-ink text-sm">{{ $leadAssignment->lecturer?->name ?? 'Dosen dihapus' }}</span>
-                                                <span title="Penugasan dikunci" class="text-primary inline-flex items-center">
-                                                    <i data-lucide="lock" class="size-3.5" aria-hidden="true"></i>
-                                                </span>
-                                            @else
-                                                <button type="button"
-                                                        @click="openEditAssignment(@js($offeringPayload), @js($leadPayload))"
-                                                        class="font-semibold text-ink text-sm hover:text-primary hover:underline text-left cursor-pointer"
-                                                        title="Klik untuk mengubah dosen pengampu atau fase pertemuan">
-                                                    {{ $leadAssignment->lecturer?->name ?? 'Dosen dihapus' }}
-                                                </button>
-                                            @endif
-                                            <span class="inline-flex items-center rounded bg-page px-1.5 py-0.5 text-[11px] font-medium text-muted border border-border whitespace-nowrap">
-                                                {{ $leadSks }} SKS{{ $leadAssignment->phase !== SessionPhase::Full ? ' • ' . ($leadAssignment->phase === SessionPhase::BeforeUts ? 'UTS' : 'UAS') : '' }}
-                                            </span>
+                                    @if ($leadAssignments->isNotEmpty())
+                                        <div class="flex flex-col gap-1.5">
+                                            @foreach ($leadAssignments as $leadItem)
+                                                @php
+                                                    $leadItemPayload = [
+                                                        'id' => $leadItem->id,
+                                                        'lecturer_id' => $leadItem->lecturer_id,
+                                                        'role' => $leadItem->role->value,
+                                                        'phase' => $leadItem->phase->value,
+                                                    ];
+                                                @endphp
+                                                <div class="flex items-center gap-1.5 flex-wrap">
+                                                    @if ($leadItem->is_locked)
+                                                        <span class="font-semibold text-ink text-sm">{{ $leadItem->lecturer?->name ?? 'Dosen dihapus' }}</span>
+                                                        <span title="Penugasan dikunci" class="text-primary inline-flex items-center">
+                                                            <i data-lucide="lock" class="size-3.5" aria-hidden="true"></i>
+                                                        </span>
+                                                    @else
+                                                        <button type="button"
+                                                                @click="openEditAssignment(@js($offeringPayload), @js($leadItemPayload))"
+                                                                class="font-semibold text-ink text-sm hover:text-primary hover:underline text-left cursor-pointer"
+                                                                title="Klik untuk mengubah dosen pengampu atau fase pertemuan">
+                                                            {{ $leadItem->lecturer?->name ?? 'Dosen dihapus' }}
+                                                        </button>
+                                                    @endif
+                                                    <span class="inline-flex items-center rounded bg-page px-1.5 py-0.5 text-[11px] font-medium text-muted border border-border whitespace-nowrap">
+                                                        {{ $leadSks }} SKS{{ $leadItem->phase !== SessionPhase::Full ? ' • ' . ($leadItem->phase === SessionPhase::BeforeUts ? 'UTS' : 'UAS') : '' }}
+                                                    </span>
+                                                </div>
+                                            @endforeach
                                         </div>
                                     @else
                                         <span class="inline-flex items-center gap-1 text-xs font-semibold text-danger">
@@ -342,13 +365,17 @@
 
                                 {{-- Skema --}}
                                 <td class="w-24 px-3 py-3 text-center whitespace-nowrap">
-                                    @if (! $leadAssignment && $partnerAssignments->isEmpty())
+                                    @if ($distinctLecturerCount === 0)
                                         <span class="inline-flex items-center rounded-full bg-danger-soft px-2.5 py-0.5 text-[11px] font-semibold text-danger border border-danger/20">
                                             Kosong
                                         </span>
-                                    @elseif ($partnerAssignments->isNotEmpty())
+                                    @elseif ($leadAssignments->isEmpty())
+                                        <span class="inline-flex items-center rounded-full bg-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-warning-ink border border-warning/30">
+                                            Tanpa Pengampu ({{ $distinctLecturerCount }})
+                                        </span>
+                                    @elseif ($distinctLecturerCount >= 2)
                                         <span class="inline-flex items-center rounded-full bg-primary-soft px-2.5 py-0.5 text-[11px] font-semibold text-primary border border-primary/20">
-                                            Team ({{ $partnerAssignments->count() + 1 }})
+                                            Team ({{ $distinctLecturerCount }})
                                         </span>
                                     @else
                                         <span class="inline-flex items-center rounded-full bg-page px-2.5 py-0.5 text-[11px] font-medium text-muted border border-border">
@@ -393,26 +420,27 @@
             <x-table-pagination :paginator="$offerings"
                                 form="teaching-filter-form"
                                 :per-page="$perPage"
-                                :options="[25, 50, 100]"
+                                :options="[15, 25, 50, 100]"
                                 unit="kelas penawaran"
                                 select-id="teaching-per-page"
                                 aria-label="Jumlah baris per halaman"
                                 unit-suffix=" baris" />
+
+            {{-- FLOATING BATCH ACTION BAR --}}
+            <x-batch-action-bar unit="kelas">
+                <button type="button"
+                        @click="openBatchModal()"
+                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-primary/90">
+                    <i data-lucide="zap" class="size-3.5" aria-hidden="true"></i>
+                    <span>Tugaskan Dosen Sekaligus</span>
+                </button>
+            </x-batch-action-bar>
+
+            @include('admin.teaching.modals.quick-assign-modal')
+            @include('admin.teaching.modals.batch-assign-modal')
+            @include('admin.teaching.modals.rekap-load-modal')
+            </div>
         </x-card>
-
-        {{-- FLOATING BATCH ACTION BAR --}}
-        <x-batch-action-bar unit="kelas">
-            <button type="button"
-                    @click="batchModalOpen = true; $nextTick(() => window.renderIcons())"
-                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-primary/90">
-                <i data-lucide="zap" class="size-3.5" aria-hidden="true"></i>
-                <span>Tugaskan Dosen Sekaligus</span>
-            </button>
-        </x-batch-action-bar>
-
-        @include('admin.teaching.modals.quick-assign-modal')
-        @include('admin.teaching.modals.batch-assign-modal')
-        @include('admin.teaching.modals.rekap-load-modal')
         @endif
     </div>
 @endsection

@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Enums\SessionPhase;
 use App\Enums\TeachingRole;
+use App\Models\Lecturer\TeachingAssignment;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -28,9 +29,28 @@ class TeachingAssignmentRequest extends FormRequest
      */
     public function rules(): array
     {
+        $offeringId = $this->input('course_offering_id');
+        $existingLeadId = $this->input('role') === TeachingRole::Lead->value && is_numeric($offeringId)
+            ? TeachingAssignment::query()
+                ->where('course_offering_id', (int) $offeringId)
+                ->where('role', TeachingRole::Lead)
+                ->value('id')
+            : null;
+
+        $uniqueLecturerRule = Rule::unique('teaching_assignments')
+            ->where(fn ($query) => $query->where('course_offering_id', $offeringId));
+
+        if ($existingLeadId !== null) {
+            $uniqueLecturerRule->ignore($existingLeadId);
+        }
+
         return [
             'course_offering_id' => ['required', Rule::exists('course_offerings', 'id')],
-            'lecturer_id' => ['required', Rule::exists('lecturers', 'id')->whereNull('deleted_at'), Rule::unique('teaching_assignments')->where(fn ($query) => $query->where('course_offering_id', $this->input('course_offering_id'))->where('phase', $this->input('phase', 'full')))],
+            'lecturer_id' => [
+                'required',
+                Rule::exists('lecturers', 'id')->whereNull('deleted_at'),
+                $uniqueLecturerRule,
+            ],
             'role' => ['required', Rule::enum(TeachingRole::class)],
             'phase' => ['required', Rule::enum(SessionPhase::class)],
         ];
@@ -54,7 +74,7 @@ class TeachingAssignmentRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'lecturer_id.unique' => 'Dosen ini sudah ada di tim pengajar untuk periode tersebut.',
+            'lecturer_id.unique' => 'Dosen ini sudah terdaftar dalam tim pengajar pada kelas ini.',
         ];
     }
 }

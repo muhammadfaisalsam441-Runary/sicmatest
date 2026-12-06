@@ -15,7 +15,9 @@
         $lockedCount = (int) ($plan['locked_count'] ?? 0);
         $emptyOfferingsCount = (int) ($plan['empty_offerings_count'] ?? 0);
         $stats = $plan['stats'] ?? [];
-        $hasActionableChanges = $replacedCount > 0 || $assignCount > 0 || $trimCount > 0 || $moveCount > 0;
+        $hasActionableChanges = $isRebuild
+            ? $assignCount > 0
+            : ($assignCount > 0 || $trimCount > 0 || $moveCount > 0);
 
         $summaryParts = [];
         if ($isRebuild) {
@@ -30,7 +32,7 @@
                 $summaryParts[] = "{$assignCount} penugasan baru diusulkan";
             }
             if ($trimCount > 0) {
-                $summaryParts[] = "{$trimCount} mitra berlebih diusulkan dirampingkan";
+                $summaryParts[] = "{$trimCount} anggota tim berlebih diusulkan dirampingkan";
             }
             if ($moveCount > 0) {
                 $summaryParts[] = "{$moveCount} penugasan kelas diusulkan pindah dosen";
@@ -120,7 +122,7 @@
                            name="fill_partners"
                            value="1"
                            class="size-4 accent-primary"
-                           onchange="this.form.submit()"
+                           onchange="this.form.requestSubmit()"
                            @checked($fillPartnersChecked)>
                     <span>
                         @if ($isRebuild)
@@ -136,7 +138,7 @@
             </form>
         </x-card>
 
-        @if ($isRebuild && $replacedCount > 0)
+        @if ($isRebuild && $replacedCount > 0 && $assignCount > 0)
             <x-alert variant="warning" title="Mode Susun Ulang dari Awal aktif">
                 Pratinjau ini akan mengganti <strong>{{ $replacedCount }} penugasan yang tidak dikunci</strong> dengan <strong>{{ $assignCount }} penugasan baru</strong> yang lebih merata.
                 @if ($lockedCount > 0)
@@ -144,6 +146,10 @@
                 @else
                     Bila ada kelas yang dosennya tidak ingin berubah, kunci dulu lewat ikon gembok di tab Penugasan Dosen &amp; SKS.
                 @endif
+            </x-alert>
+        @elseif ($isRebuild && $replacedCount > 0 && $assignCount === 0)
+            <x-alert variant="danger" title="Susun Ulang dari Awal tidak dapat diterapkan">
+                Tidak ada penugasan baru yang dapat diisi untuk menggantikan <strong>{{ $replacedCount }} penugasan tak terkunci</strong>. Lengkapi daftar mata kuliah diampu, status verifikasi, serta target dan maksimum SKS dosen di Data Dosen terlebih dahulu.
             </x-alert>
         @endif
 
@@ -205,15 +211,40 @@
                 <p class="mt-3 font-medium text-danger" role="alert">{{ $message }}</p>
             @enderror
             @if ($hasActionableChanges)
-                <form method="POST" action="{{ route('admin.teaching.allocation.apply') }}" class="mt-4">
+                <form method="POST"
+                      action="{{ route('admin.teaching.allocation.apply') }}"
+                      class="mt-4"
+                      @if ($isRebuild && $replacedCount > 0) x-data="{ confirmingRebuild: false }" @endif>
                     @csrf
                     <input type="hidden" name="fingerprint" value="{{ $plan['fingerprint'] }}">
                     <input type="hidden" name="mode" value="{{ $activeMode }}">
                     <input type="hidden" name="fill_partners" value="{{ $fillPartnersChecked ? 1 : 0 }}">
-                    <x-button type="submit" icon="check">
-                        {{ $isRebuild ? 'Terapkan Susunan Baru' : 'Terapkan Pembagian Beban' }}
-                    </x-button>
+                    @if ($isRebuild && $replacedCount > 0)
+                        <div x-show="!confirmingRebuild">
+                            <x-button type="button" icon="check" x-on:click="confirmingRebuild = true">
+                                Terapkan Susunan Baru
+                            </x-button>
+                        </div>
+                        <div x-show="confirmingRebuild" x-cloak class="flex flex-col gap-3 rounded-control border border-warning/40 bg-warning-soft/50 p-3.5">
+                            <p class="text-sm text-ink">
+                                Yakin ingin mengganti <strong>{{ $replacedCount }} penugasan tak terkunci</strong> dengan <strong>{{ $assignCount }} penugasan baru</strong>?
+                                @if ($lockedCount > 0)
+                                    Sebanyak {{ $lockedCount }} penugasan terkunci tetap dipertahankan.
+                                @endif
+                            </p>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <x-button type="button" variant="secondary" size="sm" x-on:click="confirmingRebuild = false">Batal</x-button>
+                                <x-button type="submit" size="sm" icon="check">Ya, Terapkan Susunan Baru</x-button>
+                            </div>
+                        </div>
+                    @else
+                        <x-button type="submit" icon="check">
+                            {{ $isRebuild ? 'Terapkan Susunan Baru' : 'Terapkan Pembagian Beban' }}
+                        </x-button>
+                    @endif
                 </form>
+            @elseif ($isRebuild && $replacedCount > 0 && $assignCount === 0)
+                <p class="mt-3 text-sm text-danger">Penghapusan massal diblokir otomatis karena 0 penugasan baru dapat diisi. Periksa keahlian, status verifikasi, serta target &amp; maksimum SKS dosen di Data Dosen.</p>
             @elseif ($emptyOfferingsCount > 0)
                 <p class="mt-3 text-sm text-ink">Terdapat {{ $emptyOfferingsCount }} penawaran kelas yang belum memiliki dosen pengampu, namun belum dapat diisi otomatis. Pastikan daftar mata kuliah diampu, status terverifikasi, serta target &amp; maksimum SKS dosen sudah terisi di Data Dosen.</p>
             @else
@@ -266,12 +297,15 @@
                 <x-table-scroll>
                     <table class="w-full text-left text-sm">
                         <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
-                            <tr><th scope="col" class="px-3 py-2">Mata kuliah dan kelas</th><th scope="col" class="px-3 py-2">SKS</th><th scope="col" class="px-3 py-2">Mitra dilepas</th><th scope="col" class="px-3 py-2">Alasan pemilihan</th></tr>
+                            <tr><th scope="col" class="px-3 py-2">Mata kuliah dan kelas</th><th scope="col" class="px-3 py-2">Peran</th><th scope="col" class="px-3 py-2">SKS</th><th scope="col" class="px-3 py-2">Dosen dilepas</th><th scope="col" class="px-3 py-2">Alasan pemilihan</th></tr>
                         </thead>
                         <tbody class="divide-y divide-border">
                             @foreach ($plan['trims'] as $trim)
                                 <tr>
                                     <td class="px-3 py-3">{{ $trim['label'] }}</td>
+                                    <td class="px-3 py-3">
+                                        <x-status-badge :variant="($trim['role'] ?? '') === 'Pengampu' ? 'primary' : 'neutral'">{{ $trim['role'] ?? 'Mitra' }}</x-status-badge>
+                                    </td>
                                     <td class="px-3 py-3">{{ $trim['sks'] }}</td>
                                     <td class="px-3 py-3 font-semibold text-danger">{{ $trim['lecturer_name'] }}</td>
                                     <td class="px-3 py-3 text-muted">{{ $trim['reason'] }}</td>

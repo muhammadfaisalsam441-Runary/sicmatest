@@ -23,6 +23,24 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  */
 class RoomMonitoringController extends Controller
 {
+    /**
+     * @var list<string>
+     */
+    private const ALLOWED_STATUSES = [
+        'active_now',
+        'verified',
+        'pending_review',
+        'flagged',
+        'needs_review',
+        'overdue_checkin',
+        'awaiting_checkin',
+        'upcoming',
+        'missed',
+        'no_keti',
+        'released',
+        'closed',
+    ];
+
     public function index(Request $request, RoomMonitoringService $monitoring): View
     {
         $date = $this->date($request);
@@ -30,7 +48,7 @@ class RoomMonitoringController extends Controller
         $rawType = (string) $request->query('jenis');
         $type = in_array($rawType, ['schedule', 'reservation'], true) ? $rawType : null;
         $rawStatus = trim((string) $request->query('status'));
-        $statusFilter = $rawStatus !== '' ? $rawStatus : null;
+        $statusFilter = in_array($rawStatus, self::ALLOWED_STATUSES, true) ? $rawStatus : null;
 
         $monitoringData = $monitoring->forDate($date, $roomId, $type, $statusFilter);
 
@@ -53,6 +71,7 @@ class RoomMonitoringController extends Controller
         return response()->file(Storage::disk('local')->path($checkin->photo_path), [
             'Content-Type' => $checkin->photo_mime ?: 'image/jpeg',
             'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
         ])->setPrivate();
     }
 
@@ -95,12 +114,18 @@ class RoomMonitoringController extends Controller
 
     private function date(Request $request): CarbonImmutable
     {
-        $value = (string) $request->query('tanggal');
+        $value = trim((string) $request->query('tanggal'));
 
-        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1
-            ? CarbonImmutable::createFromFormat('Y-m-d', $value)
-            : false;
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+            return CarbonImmutable::today();
+        }
 
-        return $date === false ? CarbonImmutable::today() : $date->startOfDay();
+        $parsed = CarbonImmutable::createFromFormat('!Y-m-d', $value);
+
+        if ($parsed === false || $parsed->format('Y-m-d') !== $value) {
+            return CarbonImmutable::today();
+        }
+
+        return $parsed->startOfDay();
     }
 }

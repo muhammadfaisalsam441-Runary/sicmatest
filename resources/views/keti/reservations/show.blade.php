@@ -1,3 +1,4 @@
+@use('App\Enums\CheckinVerificationStatus')
 @use('App\Enums\ReservationStatus')
 @use('App\Support\Wita')
 @use('Illuminate\Support\Str')
@@ -124,7 +125,12 @@
                                     <p class="text-xs text-danger">Catatan tinjauan: {{ $checkin->review_note }}</p>
                                 @endif
                             </div>
-                            <x-button size="sm" type="button" variant="soft" icon="image" class="min-h-10 w-full sm:min-h-0 sm:w-auto" x-data="" x-on:click="$dispatch('open-modal', 'bukti-checkin-foto')">Lihat Foto</x-button>
+                            <div class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                                @if ($status === ReservationStatus::InUse && $canManage && $checkin->verification_status === CheckinVerificationStatus::Flagged)
+                                    <x-button size="sm" type="button" variant="primary" icon="camera" class="min-h-10 w-full sm:min-h-0 sm:w-auto" x-data="" x-on:click="$dispatch('open-modal', 'kirim-ulang-foto')">Kirim Ulang Foto</x-button>
+                                @endif
+                                <x-button size="sm" type="button" variant="soft" icon="image" class="min-h-10 w-full sm:min-h-0 sm:w-auto" x-data="" x-on:click="$dispatch('open-modal', 'bukti-checkin-foto')">Lihat Foto</x-button>
+                            </div>
                         </div>
                     @endif
                     <hr class="border-border">
@@ -212,7 +218,7 @@
 @push('dialogs')
     @if ($status === ReservationStatus::Booked && $canManage && ! $academicBookingBlocked && ($canCheckIn ?? false))
         <x-modal name="mulai-gunakan-foto" title="Check-in Foto Ruangan" width="max-w-md" :show="$isCheckinError">
-            <form method="POST" action="{{ route('keti.reservations.start', $reservation) }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput({ maxKb: {{ (int) config('sicma.checkin.max_photo_kb', 5120) }} })" class="flex flex-col gap-4">
+            <form method="POST" action="{{ route('keti.reservations.start', $reservation) }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput({ maxKb: {{ (int) config('sicma.checkin.max_photo_kb', 5120) }} })" @submit="onFormSubmit($event)" class="flex flex-col gap-4">
                 @csrf
                 <p class="text-sm text-muted">Ambil atau unggah foto kondisi ruangan <strong class="text-ink">{{ $room->name }}</strong> untuk memulai penggunaan.</p>
 
@@ -224,7 +230,7 @@
                            id="reservation-checkin-photo"
                            type="file"
                            name="photo"
-                           accept="image/*"
+                           accept="image/jpeg,image/png,image/webp"
                            capture="environment"
                            @if (config('sicma.checkin.require_photo_for_reservation', true)) required @endif
                            @change="onFileChange($event)"
@@ -252,13 +258,66 @@
                     </div>
                 </div>
 
-                <x-field label="Catatan (opsional)" name="note" for="reservation-checkin-note">
-                    <x-input id="reservation-checkin-note" type="text" name="note" maxlength="255" placeholder="Contoh: Ruang bersih, proyektor siap dipakai" />
+                <x-field label="Catatan (opsional)" name="note" for="reservation-checkin-note" :error-key="$isReportError ? '__none_checkin' : 'note'">
+                    <x-input id="reservation-checkin-note" type="text" name="note" :error-key="$isReportError ? '__none_checkin' : 'note'" maxlength="255" placeholder="Contoh: Ruang bersih, proyektor siap dipakai" />
                 </x-field>
 
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <x-button type="button" variant="secondary" class="min-h-11 w-full" x-on:click="$dispatch('close-modal', 'mulai-gunakan-foto')">Batal</x-button>
-                    <x-button type="submit" icon="camera" class="min-h-11 w-full" x-bind:disabled="compressing">Mulai gunakan &amp; Kirim Foto</x-button>
+                    <x-button type="submit" icon="camera" class="min-h-11 w-full" x-bind:disabled="compressing || submitting">Mulai gunakan &amp; Kirim Foto</x-button>
+                </div>
+            </form>
+        </x-modal>
+    @endif
+    @if ($status === ReservationStatus::InUse && $canManage && $reservation->checkin?->verification_status === CheckinVerificationStatus::Flagged)
+        <x-modal name="kirim-ulang-foto" title="Kirim Ulang Foto Check-in" width="max-w-md" :show="$isCheckinError">
+            <form method="POST" action="{{ route('keti.reservations.checkin', $reservation) }}" enctype="multipart/form-data" data-native x-data="checkinPhotoInput({ maxKb: {{ (int) config('sicma.checkin.max_photo_kb', 5120) }} })" @submit="onFormSubmit($event)" class="flex flex-col gap-4">
+                @csrf
+                <p class="text-sm text-muted">Unggah foto baru kondisi ruangan <strong class="text-ink">{{ $room->name }}</strong> untuk menindaklanjuti catatan tinjauan admin.</p>
+
+                <div class="flex flex-col gap-2">
+                    <label for="reservation-reupload-photo" class="text-sm font-medium text-ink">
+                        Foto ruangan <span class="text-danger" aria-hidden="true">*</span>
+                    </label>
+                    <input x-ref="input"
+                           id="reservation-reupload-photo"
+                           type="file"
+                           name="photo"
+                           accept="image/jpeg,image/png,image/webp"
+                           capture="environment"
+                           required
+                           @change="onFileChange($event)"
+                           :aria-invalid="errorMessage ? 'true' : null"
+                           :class="errorMessage ? 'border-danger' : 'border-muted/75'"
+                           class="block w-full rounded-control border border-muted/75 bg-surface px-3 py-2.5 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary-soft/80">
+                    <p class="text-xs text-muted">Format JPG, PNG, atau WebP • Maksimal {{ number_format((int) config('sicma.checkin.max_photo_kb', 5120) / 1024, 0) }} MB.</p>
+                    <p x-show="errorMessage" x-cloak x-text="errorMessage" class="text-xs font-medium text-danger" role="alert"></p>
+                    @error('photo')
+                        <p class="text-xs font-medium text-danger">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div x-show="previewUrl" x-cloak class="flex flex-col gap-2 rounded-control border border-border bg-page p-3">
+                    <img :src="previewUrl" alt="Pratinjau foto check-in" class="max-h-56 w-full rounded-control object-contain">
+                    <div class="flex items-center justify-between gap-2 text-xs text-muted">
+                        <div class="min-w-0">
+                            <p class="truncate font-medium text-ink" x-text="fileName"></p>
+                            <p x-text="compressing ? 'Mengompresi foto...' : compressedLabel"></p>
+                        </div>
+                        <button type="button" x-on:click="clear()" class="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-danger hover:bg-danger-soft">
+                            <i data-lucide="trash-2" aria-hidden="true" class="size-3.5"></i>
+                            <span>Hapus</span>
+                        </button>
+                    </div>
+                </div>
+
+                <x-field label="Catatan (opsional)" name="note" for="reservation-reupload-note" :error-key="$isReportError ? '__none_checkin' : 'note'">
+                    <x-input id="reservation-reupload-note" type="text" name="note" :error-key="$isReportError ? '__none_checkin' : 'note'" maxlength="255" placeholder="Contoh: Foto ulang ruangan dengan pencahayaan lebih jelas" />
+                </x-field>
+
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <x-button type="button" variant="secondary" class="min-h-11 w-full" x-on:click="$dispatch('close-modal', 'kirim-ulang-foto')">Batal</x-button>
+                    <x-button type="submit" icon="camera" class="min-h-11 w-full" x-bind:disabled="compressing || submitting">Kirim Ulang Foto</x-button>
                 </div>
             </form>
         </x-modal>
@@ -269,9 +328,18 @@
         @endphp
         <x-modal name="bukti-checkin-foto" title="Bukti Foto Check-in" width="max-w-lg">
             <div class="flex flex-col gap-4">
-                <img src="{{ route('keti.checkins.photo', $checkin) }}"
-                     alt="Bukti foto check-in {{ $room->name }}"
-                     class="max-h-[60dvh] w-full rounded-control border border-border bg-page object-contain">
+                <div class="flex max-h-[60dvh] w-full items-center justify-center overflow-hidden rounded-control border border-border bg-page">
+                    <img src="{{ route('keti.checkins.photo', ['checkin' => $checkin, 'v' => $checkin->updated_at?->timestamp]) }}"
+                         alt="Bukti foto check-in {{ $room->name }}"
+                         loading="lazy"
+                         onerror="this.classList.add('hidden'); this.nextElementSibling?.classList.replace('hidden', 'flex');"
+                         class="max-h-[60dvh] w-full object-contain">
+                    <div class="hidden w-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
+                        <i data-lucide="image-off" class="size-8 text-muted/70" aria-hidden="true"></i>
+                        <p class="font-semibold text-ink">Foto bukti tidak tersedia</p>
+                        <p class="text-xs text-muted">Berkas foto tidak ditemukan atau sudah melewati masa penyimpanan.</p>
+                    </div>
+                </div>
                 <div class="flex flex-col gap-1.5 rounded-control bg-page p-3.5 text-xs text-muted">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="font-semibold text-ink">{{ $room->name }} • {{ Wita::stamp($checkin->checked_in_at) }}</span>
@@ -326,8 +394,8 @@
                 <x-field label="{{ $room->name }}" name="issue">
                     <x-select name="issue" :options="collect(config('sicma.facility_issues'))->mapWithKeys(fn ($issue) => [$issue => $issue])" required />
                 </x-field>
-                <x-field label="Catatan (opsional)" name="note" for="report-issue-note">
-                    <x-textarea id="report-issue-note" name="note" rows="2" maxlength="300" />
+                <x-field label="Catatan (opsional)" name="note" for="report-issue-note" :error-key="$isReportError ? 'note' : '__none_report'">
+                    <x-textarea id="report-issue-note" name="note" :error-key="$isReportError ? 'note' : '__none_report'" rows="2" maxlength="300" />
                 </x-field>
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <x-button variant="secondary" class="min-h-11 w-full" x-on:click="$dispatch('close-modal', 'lapor-kendala')">Batal</x-button>

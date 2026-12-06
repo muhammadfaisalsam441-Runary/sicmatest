@@ -599,6 +599,7 @@ class ReservationService
         $clashMeeting = $this->meetings->meetingsOn($start)->first(fn (Meeting $other): bool => $other->start->lessThan($end)
             && $other->end->greaterThan($start)
             && ! $other->isMoved()
+            && ! $other->isReleased()
             && ($ignoreSessionId === null || $other->session->id !== $ignoreSessionId)
             && $other->session->participants->contains('id', $classGroup->id));
 

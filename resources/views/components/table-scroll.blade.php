@@ -15,7 +15,7 @@
 
 <div
     x-data="tableScrollBox"
-    @keydown.escape.window="closeFullscreen()"
+    @keydown.escape.window="if (!document.querySelector('dialog[open]')) closeFullscreen()"
     {{ $attributes->except(['class']) }}
 >
     <div

@@ -1,21 +1,31 @@
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const ALLOWED_EXTENSIONS_RE = /\.(jpe?g|png|webp)$/i;
 const DEFAULT_MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const DEFAULT_RAW_MAX_BYTES = 25 * 1024 * 1024;
+const WEBP_QUALITIES = [0.8, 0.65, 0.5];
 
 /**
- * Komponen Alpine untuk input foto check-in ruangan: validasi MIME & ukuran, preview instan, dan kompresi sisi klien via canvas.
+ * Komponen Alpine untuk input foto check-in ruangan: validasi MIME & ukuran,
+ * preview instan, dan kompresi sisi klien ke WebP via canvas.
  */
 export function checkinPhotoInput(config = {}) {
     const maxBytes = Number.isFinite(config.maxBytes) && config.maxBytes > 0
         ? config.maxBytes
         : (Number.isFinite(config.maxKb) && config.maxKb > 0 ? config.maxKb * 1024 : DEFAULT_MAX_PHOTO_BYTES);
+    const rawMaxBytes = Number.isFinite(config.rawMaxBytes) && config.rawMaxBytes > 0
+        ? config.rawMaxBytes
+        : Math.max(DEFAULT_RAW_MAX_BYTES, maxBytes);
 
     return {
         previewUrl: null,
         fileName: '',
         compressedLabel: '',
         compressing: false,
+        submitting: false,
         errorMessage: '',
+        compressionToken: 0,
         maxBytes,
+        rawMaxBytes,
 
         formatBytes(bytes) {
             if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -35,6 +45,14 @@ export function checkinPhotoInput(config = {}) {
                 return `${bytes / (1024 * 1024)} MB`;
             }
             return this.formatBytes(bytes);
+        },
+
+        isAllowedFile(file) {
+            const mime = (file?.type || '').toLowerCase();
+            if (mime !== '') {
+                return ALLOWED_MIME_TYPES.includes(mime);
+            }
+            return ALLOWED_EXTENSIONS_RE.test(file?.name || '');
         },
 
         revokePreview() {
@@ -59,7 +77,29 @@ export function checkinPhotoInput(config = {}) {
             }));
         },
 
-        async compressImage(file, maxDim = 1280, quality = 0.8) {
+        encodeCanvas(img, targetWidth, targetHeight, mimeType, quality) {
+            const canvas = document.createElement('canvas');
+            canvas.width = targetWidth;
+            canvas.height = targetHeight;
+
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                throw new Error('Gagal memproses foto pada peramban ini.');
+            }
+
+            if (mimeType === 'image/jpeg') {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, targetWidth, targetHeight);
+            }
+
+            ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+            return new Promise((resolve) => {
+                canvas.toBlob((result) => resolve(result), mimeType, quality);
+            });
+        },
+
+        async compressImage(file, maxDim = 1280) {
             const sourceUrl = URL.createObjectURL(file);
 
             try {
@@ -81,33 +121,54 @@ export function checkinPhotoInput(config = {}) {
                 const targetWidth = Math.max(1, Math.round(width * scale));
                 const targetHeight = Math.max(1, Math.round(height * scale));
 
-                const canvas = document.createElement('canvas');
-                canvas.width = targetWidth;
-                canvas.height = targetHeight;
+                const inputMime = (file.type || '').toLowerCase();
+                const isAlreadyWebp = inputMime === 'image/webp' || (/\.webp$/i.test(file.name || '') && inputMime === '');
+                const baseName = file.name.replace(/\.[^.]+$/, '') || 'checkin';
 
-                const ctx = canvas.getContext('2d');
-                if (!ctx) {
-                    throw new Error('Gagal memproses foto pada peramban ini.');
+                let chosenBlob = null;
+                let chosenMime = 'image/webp';
+                let chosenExt = 'webp';
+
+                for (const quality of WEBP_QUALITIES) {
+                    const webpBlob = await this.encodeCanvas(img, targetWidth, targetHeight, 'image/webp', quality);
+
+                    if (webpBlob && webpBlob.size > 0 && webpBlob.type === 'image/webp') {
+                        chosenBlob = webpBlob;
+                        chosenMime = 'image/webp';
+                        chosenExt = 'webp';
+                    } else {
+                        const jpegBlob = await this.encodeCanvas(img, targetWidth, targetHeight, 'image/jpeg', quality);
+                        if (!jpegBlob || jpegBlob.size === 0) {
+                            throw new Error('Gagal mengonversi foto. Silakan pilih file foto lain.');
+                        }
+                        chosenBlob = jpegBlob;
+                        chosenMime = 'image/jpeg';
+                        chosenExt = 'jpg';
+                    }
+
+                    if (chosenBlob.size <= this.maxBytes) {
+                        break;
+                    }
                 }
 
-                ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-                const blob = await new Promise((resolve) => {
-                    canvas.toBlob((result) => resolve(result), 'image/jpeg', quality);
-                });
-
-                if (!blob || blob.size === 0) {
+                if (!chosenBlob || chosenBlob.size === 0) {
                     throw new Error('Gagal mengonversi foto. Silakan pilih file foto lain.');
                 }
 
-                if (blob.size >= file.size) {
+                if (chosenBlob.size > this.maxBytes) {
+                    throw new Error(`Ukuran foto setelah dikompresi masih melebihi batas maksimal ${this.formatMaxSize(this.maxBytes)}.`);
+                }
+
+                if (isAlreadyWebp && chosenMime === 'image/webp' && chosenBlob.size >= file.size && file.size <= this.maxBytes) {
                     return null;
                 }
 
-                const baseName = file.name.replace(/\.[^.]+$/, '') || 'checkin';
+                if (chosenMime === 'image/jpeg' && chosenBlob.size >= file.size && file.size <= this.maxBytes) {
+                    return null;
+                }
 
-                return new File([blob], `${baseName}.jpg`, {
-                    type: 'image/jpeg',
+                return new File([chosenBlob], `${baseName}.${chosenExt}`, {
+                    type: chosenMime,
                     lastModified: Date.now(),
                 });
             } finally {
@@ -124,17 +185,19 @@ export function checkinPhotoInput(config = {}) {
                 return;
             }
 
-            if (!ALLOWED_MIME_TYPES.includes((file.type || '').toLowerCase())) {
+            if (!this.isAllowedFile(file)) {
                 this.fail('Format foto harus JPG, PNG, atau WebP.', input);
                 return;
             }
 
-            if (file.size > this.maxBytes) {
-                this.fail(`Ukuran foto melebihi batas maksimal ${this.formatMaxSize(this.maxBytes)}.`, input);
+            if (file.size > this.rawMaxBytes) {
+                this.fail(`Ukuran foto mentah melebihi batas maksimal ${this.formatMaxSize(this.rawMaxBytes)}.`, input);
                 return;
             }
 
+            const token = ++this.compressionToken;
             this.errorMessage = '';
+            this.submitting = false;
             this.revokePreview();
             this.fileName = file.name;
             this.compressedLabel = this.formatBytes(file.size);
@@ -142,37 +205,81 @@ export function checkinPhotoInput(config = {}) {
             this.compressing = true;
 
             try {
-                const compressed = await this.compressImage(file, 1280, 0.8);
+                const compressed = await this.compressImage(file, 1280);
 
-                if (compressed && typeof DataTransfer !== 'undefined') {
+                if (token !== this.compressionToken) {
+                    return;
+                }
+
+                if (compressed) {
+                    if (typeof DataTransfer === 'undefined') {
+                        if (file.size > this.maxBytes) {
+                            this.fail(`Ukuran foto melebihi batas maksimal ${this.formatMaxSize(this.maxBytes)}.`, input);
+                        }
+                        return;
+                    }
+
                     const transfer = new DataTransfer();
                     transfer.items.add(compressed);
                     input.files = transfer.files;
 
                     if (input.files?.[0]?.size === compressed.size) {
                         this.fileName = compressed.name;
-                        this.compressedLabel = `${this.formatBytes(compressed.size)} (dikompresi dari ${this.formatBytes(file.size)})`;
+                        this.compressedLabel = compressed.size < file.size
+                            ? `${this.formatBytes(compressed.size)} (dikompresi dari ${this.formatBytes(file.size)})`
+                            : this.formatBytes(compressed.size);
                         this.revokePreview();
                         this.previewUrl = URL.createObjectURL(compressed);
+                    } else if (file.size > this.maxBytes) {
+                        this.fail(`Ukuran foto melebihi batas maksimal ${this.formatMaxSize(this.maxBytes)}.`, input);
                     }
+                } else if (file.size > this.maxBytes) {
+                    this.fail(`Ukuran foto melebihi batas maksimal ${this.formatMaxSize(this.maxBytes)}.`, input);
                 }
             } catch (error) {
+                if (token !== this.compressionToken) {
+                    return;
+                }
                 this.fail(error?.message || 'Foto tidak dapat diproses. Pilih foto JPG, PNG, atau WebP lain.', input);
             } finally {
-                this.compressing = false;
+                if (token === this.compressionToken) {
+                    this.compressing = false;
+                }
             }
         },
 
+        onFormSubmit(event) {
+            if (this.compressing || this.submitting) {
+                event?.preventDefault?.();
+                return;
+            }
+            if (event?.target && typeof event.target.checkValidity === 'function' && !event.target.checkValidity()) {
+                event.preventDefault();
+                return;
+            }
+            this.submitting = true;
+        },
+
         clear() {
+            this.compressionToken += 1;
             this.revokePreview();
             this.fileName = '';
             this.compressedLabel = '';
             this.compressing = false;
+            this.submitting = false;
             this.errorMessage = '';
 
             if (this.$refs?.input) {
                 this.$refs.input.value = '';
             }
+        },
+
+        destroy() {
+            this.compressionToken += 1;
+            this.revokePreview();
+            this.compressing = false;
+            this.submitting = false;
+            this.errorMessage = '';
         },
     };
 }

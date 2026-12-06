@@ -30,9 +30,18 @@ class NotificationController extends Controller
 
         $reservationId = $notification->data['reservation_id'] ?? null;
 
-        return $reservationId
-            ? redirect()->route('keti.reservations.show', $reservationId)
-            : back();
+        if ($reservationId) {
+            return redirect()->route('keti.reservations.show', $reservationId);
+        }
+
+        $myClassDate = $notification->data['my_class_date'] ?? null;
+        $sessionId = $notification->data['schedule_session_id'] ?? null;
+
+        if ($myClassDate || $sessionId) {
+            return redirect()->route('keti.my-class', $myClassDate ? ['tanggal' => $myClassDate] : []);
+        }
+
+        return back();
     }
 
     public function readAll(Request $request): RedirectResponse

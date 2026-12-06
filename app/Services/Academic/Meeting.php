@@ -16,11 +16,23 @@ final class Meeting
         public readonly CarbonImmutable $start,
         public readonly CarbonImmutable $end,
         public readonly ?SessionReschedule $reschedule = null,
+        public readonly ?CarbonImmutable $releasedAt = null,
+        public readonly ?string $releaseReason = null,
     ) {}
 
     public function isMoved(): bool
     {
         return $this->reschedule !== null;
+    }
+
+    public function isReleased(): bool
+    {
+        return $this->releasedAt !== null;
+    }
+
+    public function releaseReason(): ?string
+    {
+        return $this->releaseReason;
     }
 
     /**

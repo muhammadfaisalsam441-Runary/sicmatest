@@ -10,6 +10,7 @@
 
 @section('content')
     @php
+        $graceMinutes = (int) config('sicma.checkin.schedule_grace_minutes', 15);
         $baseQuery = array_filter([
             'tanggal' => $date->toDateString(),
             'ruang' => $roomId,
@@ -25,43 +26,49 @@
                 'hint' => 'Slot aktif saat ini',
             ],
             [
-                'label' => 'Sudah Check-in Foto',
-                'value' => $summary['checked_in'] ?? 0,
+                'label' => 'Sudah Terverifikasi',
+                'value' => $summary['verified'] ?? 0,
                 'status' => 'verified',
                 'tone' => 'success',
-                'hint' => 'Bukti foto terkirim',
+                'hint' => 'Bukti foto terverifikasi',
             ],
             [
-                'label' => 'Belum Check-in (>15 mnt)',
+                'label' => "Belum Check-in (>{$graceMinutes} mnt)",
                 'value' => $summary['overdue_checkin'] ?? 0,
                 'status' => 'overdue_checkin',
                 'tone' => 'warning',
                 'hint' => 'Melewati masa tenggang',
             ],
             [
-                'label' => 'Ditandai / Perlu Tinjau',
-                'value' => $summary['flagged'] ?? 0,
-                'status' => 'flagged',
+                'label' => 'Perlu Tinjau / Ditandai',
+                'value' => $summary['needs_review'] ?? (($summary['pending_review'] ?? 0) + ($summary['flagged'] ?? 0)),
+                'status' => 'needs_review',
                 'tone' => 'danger',
-                'hint' => 'Perlu tindak lanjut',
+                'hint' => 'Menunggu tinjau & ditandai',
             ],
         ];
 
         $statusLabels = [
             'active_now' => 'Sedang berlangsung',
-            'verified' => 'Sudah check-in foto',
+            'needs_review' => 'Perlu tinjau (Menunggu + Ditandai)',
+            'pending_review' => 'Menunggu tinjauan',
+            'verified' => 'Terverifikasi',
             'flagged' => 'Ditandai bermasalah',
-            'overdue_checkin' => 'Belum check-in (>15 mnt)',
+            'overdue_checkin' => "Belum check-in (>{$graceMinutes} mnt)",
             'awaiting_checkin' => 'Menunggu check-in',
             'no_keti' => 'Tanpa Keti aktif',
             'upcoming' => 'Akan datang',
             'missed' => 'Terlewat tanpa check-in',
+            'released' => 'Ruang dibebaskan',
+            'closed' => 'Ruang ditutup',
         ];
     @endphp
 
     <div class="flex flex-col gap-4 admin-page-stack">
-        <x-page-header title="Monitoring ruang"
-                       :subtitle="Wita::dayName($date).', '.Wita::longDate($date).' • Diperbarui '.Wita::clock($nowWita)">
+        <x-page-header title="Monitoring ruang">
+            <x-slot:subtitle>
+                {{ Wita::dayName($date).', '.Wita::longDate($date) }} • <span data-morph-volatile>Diperbarui {{ Wita::clock($nowWita) }}</span>
+            </x-slot:subtitle>
             <x-slot:actions>
                 <x-button size="sm" variant="secondary" icon="clock" :href="route('admin.usage-logs.index', ['tanggal' => $date->toDateString()])">Log pemakaian</x-button>
             </x-slot:actions>
@@ -209,31 +216,36 @@
                                 @php
                                     $block = $item['block'];
                                     $checkin = $item['checkin'];
-                                    $isLiveNow = $nowWita->greaterThanOrEqualTo($item['start_at']) && $nowWita->lessThan($item['end_at']);
+                                    $roomName = $item['room']?->name ?? 'Ruang terhapus';
+                                    $isReleased = $item['checkin_status'] === 'released' || (bool) ($item['is_released'] ?? false);
+                                    $isClosed = $item['checkin_status'] === 'closed';
+                                    $isLiveNow = ! $isReleased && ! $isClosed && $nowWita->greaterThanOrEqualTo($item['start_at']) && $nowWita->lessThan($item['end_at']);
                                     $badgeVariant = $checkin !== null
                                         ? $checkin->verification_status->badgeVariant()
                                         : match ($item['checkin_status']) {
                                             'overdue_checkin' => 'warning',
                                             'awaiting_checkin' => 'primary',
-                                            'missed' => 'danger',
+                                            'missed', 'closed' => 'danger',
                                             default => 'neutral',
                                         };
                                     $badgeLabel = $checkin !== null
                                         ? $checkin->verification_status->label()
                                         : match ($item['checkin_status']) {
-                                            'overdue_checkin' => 'Belum check-in (>15 mnt)',
+                                            'overdue_checkin' => "Belum check-in (>{$graceMinutes} mnt)",
                                             'awaiting_checkin' => 'Menunggu check-in',
                                             'no_keti' => 'Tanpa Keti aktif',
                                             'upcoming' => 'Akan datang',
                                             'missed' => 'Terlewat tanpa check-in',
+                                            'released' => 'Ruang dibebaskan',
+                                            'closed' => 'Ruang ditutup',
                                             default => ucfirst(str_replace('_', ' ', (string) $item['checkin_status'])),
                                         };
                                 @endphp
-                                <tr>
+                                <tr @class(['bg-page/40' => $isReleased || $isClosed])>
                                     {{-- Ruang --}}
                                     <td class="px-4 py-3 whitespace-nowrap">
                                         <span class="inline-flex items-center rounded-md border border-border bg-page px-2 py-0.5 text-xs font-semibold text-ink">
-                                            {{ $item['room']->name }}
+                                            {{ $roomName }}
                                         </span>
                                     </td>
 
@@ -287,6 +299,10 @@
                                                 <span class="text-[11px] text-muted">
                                                     Check-in {{ Wita::time($checkin->checked_in_at) }}
                                                 </span>
+                                            @elseif ($isReleased && filled($item['release_reason'] ?? null))
+                                                <span class="max-w-[16rem] whitespace-normal text-[11px] text-muted">
+                                                    {{ $item['release_reason'] }}
+                                                </span>
                                             @endif
                                         </div>
                                     </td>
@@ -299,9 +315,9 @@
                                                         x-data
                                                         x-on:click="$dispatch('open-modal', 'checkin-lightbox-{{ $checkin->id }}')"
                                                         class="inline-flex cursor-pointer items-center gap-2 rounded-control border border-border bg-surface p-1 pr-2.5 text-xs font-semibold text-ink transition hover:border-primary/50 hover:bg-page focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                                                        aria-label="Lihat bukti foto {{ $item['room']->name }}">
-                                                    <img src="{{ route('admin.monitoring.photo', $checkin) }}"
-                                                         alt="Thumbnail bukti {{ $item['room']->name }}"
+                                                        aria-label="Lihat bukti foto {{ $roomName }}">
+                                                    <img src="{{ route('admin.monitoring.photo', ['checkin' => $checkin, 'v' => $checkin->updated_at?->timestamp]) }}"
+                                                         alt="Thumbnail bukti {{ $roomName }}"
                                                          loading="lazy"
                                                          onerror="this.classList.add('hidden'); this.nextElementSibling?.classList.replace('hidden', 'inline-flex');"
                                                          class="size-8 rounded object-cover border border-border bg-page shrink-0">
@@ -342,16 +358,23 @@
         @php
             $block = $item['block'];
             $checkin = $item['checkin'];
+            $roomName = $item['room']?->name ?? 'Ruang terhapus';
         @endphp
 
         @if ($checkin)
+            @php
+                $isThisReviewModal = (string) old('review_checkin_id') === (string) $checkin->id;
+                $reviewNoteErrorKey = $isThisReviewModal ? 'review_note' : '__none_review_'.$checkin->id;
+                $isAlreadyVerified = $checkin->verification_status === CheckinVerificationStatus::Verified;
+            @endphp
             <x-modal :name="'checkin-lightbox-'.$checkin->id"
                      width="max-w-2xl"
-                     :title="'Bukti Check-in • '.$item['room']->name">
+                     :title="'Bukti Check-in • '.$roomName"
+                     :show="$isThisReviewModal && ($errors->has('review_note') || $errors->has('status'))">
                 <div class="flex flex-col gap-4">
                     <div class="flex max-h-[50dvh] w-full items-center justify-center overflow-hidden rounded-control border border-border bg-page">
-                        <img src="{{ route('admin.monitoring.photo', $checkin) }}"
-                             alt="Bukti foto penggunaan {{ $item['room']->name }}"
+                        <img src="{{ route('admin.monitoring.photo', ['checkin' => $checkin, 'v' => $checkin->updated_at?->timestamp]) }}"
+                             alt="Bukti foto penggunaan {{ $roomName }}"
                              loading="lazy"
                              onerror="this.classList.add('hidden'); this.nextElementSibling?.classList.replace('hidden', 'flex');"
                              class="max-h-[50dvh] w-full object-contain">
@@ -394,27 +417,39 @@
 
                     <div class="flex flex-col gap-3 border-t border-border pt-4">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <form method="POST" action="{{ route('admin.monitoring.review', $checkin) }}">
-                                @csrf
-                                <input type="hidden" name="status" value="{{ CheckinVerificationStatus::Verified->value }}">
-                                <x-button type="submit" size="sm" icon="check">
-                                    Verifikasi
-                                </x-button>
-                            </form>
+                            @if ($isAlreadyVerified)
+                                <span class="inline-flex items-center gap-1.5 rounded-control border border-success/30 bg-success-soft px-3 py-1.5 text-xs font-semibold text-success">
+                                    <i data-lucide="circle-check" class="size-4 shrink-0" aria-hidden="true"></i>
+                                    <span>Sudah Terverifikasi</span>
+                                </span>
+                            @else
+                                <form method="POST" action="{{ route('admin.monitoring.review', $checkin) }}">
+                                    @csrf
+                                    <input type="hidden" name="review_checkin_id" value="{{ $checkin->id }}">
+                                    <input type="hidden" name="status" value="{{ CheckinVerificationStatus::Verified->value }}">
+                                    <x-button type="submit" size="sm" icon="check">
+                                        Verifikasi
+                                    </x-button>
+                                </form>
+                            @endif
                         </div>
 
                         <form method="POST"
                               action="{{ route('admin.monitoring.review', $checkin) }}"
                               class="flex flex-col gap-2.5 rounded-card border border-danger/30 bg-danger-soft/20 p-3.5">
                             @csrf
+                            <input type="hidden" name="review_checkin_id" value="{{ $checkin->id }}">
                             <input type="hidden" name="status" value="{{ CheckinVerificationStatus::Flagged->value }}">
                             <x-field label="Tandai Bermasalah (wajib isi catatan)"
                                      name="review_note"
                                      :for="'review-note-'.$checkin->id"
+                                     :error-key="$reviewNoteErrorKey"
                                      :required="true">
                                 <x-textarea name="review_note"
                                             :id="'review-note-'.$checkin->id"
+                                            :error-key="$reviewNoteErrorKey"
                                             rows="2"
+                                            maxlength="255"
                                             :value="$checkin->review_note"
                                             placeholder="Contoh: foto buram atau ruang tidak sesuai"
                                             required />
@@ -432,7 +467,7 @@
 
         @if ($item['can_release'])
             <x-confirm-dialog :name="'release-block-'.$block->id"
-                              :title="'Bebaskan '.$item['room']->name.' hari ini?'"
+                              :title="'Bebaskan '.$roomName.' hari ini?'"
                               :message="$item['title'].' ('.$item['class_label'].') • '.Wita::range($item['start_at'], $item['end_at']).'. Blok jadwal hanya dinonaktifkan untuk hari ini sehingga ruang tersedia untuk kelas lain; jadwal semester tetap utuh.'"
                               :action="route('admin.monitoring.release', $block)"
                               confirm="Bebaskan Ruang Hari Ini"

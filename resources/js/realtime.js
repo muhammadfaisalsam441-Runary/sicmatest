@@ -101,6 +101,7 @@ export function installRealtimePush(
     echo.channel(config.channel).listen(eventName, (payload) => {
         if (typeof doc.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
             doc.dispatchEvent(new CustomEvent('sicma:realtime-update', { detail: payload }));
+            return;
         }
         navigation?.triggerRealtimeRefresh?.();
     });

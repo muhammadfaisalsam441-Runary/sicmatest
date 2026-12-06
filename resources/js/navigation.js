@@ -14,6 +14,8 @@ import {
     morphChildren,
     pageSignature,
     syncAttributes,
+    syncBodyDialogs,
+    syncVolatileNodes,
 } from './navigation/dom-morph.js';
 import { registerStatusPolling } from './navigation/status-polling.js';
 
@@ -250,7 +252,10 @@ export function installPortalNavigation(Alpine, renderIcons) {
 
         if (options.silent) {
             if (!canBackgroundRefresh(document)) return false;
-            if (nextSignature === lastSignature) return true;
+            if (nextSignature === lastSignature) {
+                syncVolatileNodes(document, next);
+                return true;
+            }
             const currentMain = document.querySelector('main');
             const nextMain = next.querySelector('main');
             const currentHeader = document.querySelector('header');
@@ -261,6 +266,7 @@ export function installPortalNavigation(Alpine, renderIcons) {
                 Alpine.mutateDom(() => {
                     if (currentHeader && nextHeader) morphChildren(currentHeader, nextHeader, true, Alpine);
                     morphChildren(currentMain, nextMain, true, Alpine);
+                    syncBodyDialogs(document, next, Alpine, renderIcons);
                 });
                 lastSignature = nextSignature;
                 document.title = next.title;

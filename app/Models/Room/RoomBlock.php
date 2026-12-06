@@ -4,6 +4,7 @@ namespace App\Models\Room;
 
 use App\Enums\RoomBlockSource;
 use App\Models\Scheduling\ScheduleVersion;
+use App\Models\User\User;
 use Carbon\CarbonInterface;
 use Database\Factories\RoomBlockFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -17,7 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 /**
  * Pemblokiran ruang — satu-satunya sumber pengecekan bentrok.
  */
-#[Fillable(['room_id', 'start_at', 'end_at', 'source_type', 'source_id', 'schedule_version_id', 'is_active'])]
+#[Fillable(['room_id', 'start_at', 'end_at', 'source_type', 'source_id', 'schedule_version_id', 'is_active', 'released_at', 'released_by', 'release_reason'])]
 class RoomBlock extends Model
 {
     /** @use HasFactory<RoomBlockFactory> */
@@ -36,6 +37,7 @@ class RoomBlock extends Model
             'source_type' => RoomBlockSource::class,
             'source_id' => 'integer',
             'is_active' => 'boolean',
+            'released_at' => 'immutable_datetime',
         ];
     }
 
@@ -44,7 +46,15 @@ class RoomBlock extends Model
      */
     public function room(): BelongsTo
     {
-        return $this->belongsTo(Room::class);
+        return $this->belongsTo(Room::class)->withTrashed();
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function releasedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'released_by');
     }
 
     /**

@@ -46,11 +46,21 @@ class MeetingLocator
             ->where('schedule_version_id', $version->id)
             ->where('source_id', $session->id)
             ->where('start_at', $start)
-            ->where('is_active', true)
+            ->orderByDesc('is_active')
+            ->orderByDesc('id')
             ->first();
-        $end = $block !== null ? CarbonImmutable::instance($block->end_at)->min($scheduledEnd) : $scheduledEnd;
+        $end = ($block !== null && $block->is_active)
+            ? CarbonImmutable::instance($block->end_at)->min($scheduledEnd)
+            : $scheduledEnd;
 
-        return new Meeting($session, $start, $end, $this->activeRescheduleFor($session, $start));
+        return new Meeting(
+            $session,
+            $start,
+            $end,
+            $this->activeRescheduleFor($session, $start),
+            $block?->released_at !== null ? CarbonImmutable::instance($block->released_at) : null,
+            $block?->release_reason,
+        );
     }
 
     /**
@@ -76,8 +86,9 @@ class MeetingLocator
         $blocks = RoomBlock::query()
             ->where('source_type', RoomBlockSource::Schedule)
             ->where('schedule_version_id', $version->id)
-            ->where('is_active', true)
             ->whereBetween('start_at', [$date, $date->endOfDay()])
+            ->orderBy('is_active')
+            ->orderBy('id')
             ->get()
             ->keyBy(fn (RoomBlock $block): string => "{$block->source_id}|{$block->start_at->format('Y-m-d H:i:s')}");
 
@@ -96,13 +107,17 @@ class MeetingLocator
                 $block = $session->blocksRoom()
                     ? $blocks->get("{$session->id}|{$start->format('Y-m-d H:i:s')}")
                     : null;
-                $end = $block !== null ? CarbonImmutable::instance($block->end_at)->min($scheduledEnd) : $scheduledEnd;
+                $end = ($block !== null && $block->is_active)
+                    ? CarbonImmutable::instance($block->end_at)->min($scheduledEnd)
+                    : $scheduledEnd;
 
                 return new Meeting(
                     $session,
                     $start,
                     $end,
                     $reschedules->first(fn (SessionReschedule $reschedule): bool => $reschedule->matches($session, $start)),
+                    $block?->released_at !== null ? CarbonImmutable::instance($block->released_at) : null,
+                    $block?->release_reason,
                 );
             })
             ->values();

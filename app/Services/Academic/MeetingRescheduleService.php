@@ -581,7 +581,8 @@ class MeetingRescheduleService
             ->where('source_type', RoomBlockSource::Schedule)
             ->where('schedule_version_id', $version?->id)
             ->where('room_id', $reschedule->original_room_id)
-            ->where('start_at', $reschedule->original_start_at);
+            ->where('start_at', $reschedule->original_start_at)
+            ->whereNull('released_at');
     }
 
     /**
@@ -592,6 +593,10 @@ class MeetingRescheduleService
     private function createMove(User $keti, ScheduleSession $session, CarbonInterface $originalDate, CarbonImmutable $newStart, Room $lockedRoom, array $lecturerIds, string $idempotencyKey, ?SessionReschedule $replacing = null): SessionReschedule
     {
         ['classGroup' => $classGroup, 'meeting' => $meeting, 'end' => $newEnd, 'lecturers' => $lecturers] = $this->validator->validateMove($keti, $session, $originalDate, $newStart, $lecturerIds, $replacing);
+
+        if ($replacing === null && $meeting->isReleased()) {
+            throw new DomainException('INVALID_STATUS_TRANSITION', 'Pertemuan ini sudah dibebaskan oleh admin sehingga tidak dapat dipindahkan.');
+        }
 
         $reservation = $this->reservations->createForReschedule($keti, $classGroup, $lockedRoom, $newStart, $newEnd, $idempotencyKey);
 
@@ -668,6 +673,10 @@ class MeetingRescheduleService
             $replacing,
             online: true,
         );
+
+        if ($replacing === null && $meeting->isReleased()) {
+            throw new DomainException('INVALID_STATUS_TRANSITION', 'Pertemuan ini sudah dibebaskan oleh admin sehingga tidak dapat dialihkan.');
+        }
 
         $trimmedNote = filled($note) ? trim((string) $note) : null;
 

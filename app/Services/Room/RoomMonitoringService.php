@@ -29,7 +29,7 @@ class RoomMonitoringService
      * @return array{
      *     items: Collection<int, array{
      *         block: RoomBlock,
-     *         room: Room,
+     *         room: ?Room,
      *         source_type: 'reservation'|'schedule',
      *         title: string,
      *         class_label: string,
@@ -38,18 +38,31 @@ class RoomMonitoringService
      *         start_at: CarbonImmutable,
      *         end_at: CarbonImmutable,
      *         checkin: ?RoomCheckin,
-     *         checkin_status: 'verified'|'flagged'|'overdue_checkin'|'awaiting_checkin'|'no_keti'|'upcoming'|'missed',
-     *         can_release: bool
+     *         checkin_status: 'verified'|'pending_review'|'flagged'|'overdue_checkin'|'awaiting_checkin'|'no_keti'|'upcoming'|'missed'|'released'|'closed',
+     *         can_release: bool,
+     *         is_released: bool,
+     *         release_reason: ?string,
+     *         released_at: ?CarbonImmutable
      *     }>,
-     *     summary: array{active_now: int, checked_in: int, overdue_checkin: int, flagged: int, total: int}
+     *     summary: array{
+     *         active_now: int,
+     *         verified: int,
+     *         pending_review: int,
+     *         overdue_checkin: int,
+     *         flagged: int,
+     *         needs_review: int,
+     *         released: int,
+     *         total: int
+     *     }
      * }
      */
     public function forDate(CarbonImmutable $date, ?int $roomId = null, ?string $type = null, ?string $statusFilter = null): array
     {
-        $day = CarbonImmutable::instance($date)->setTimezone(config('app.timezone'))->startOfDay();
+        $timezone = (string) config('app.timezone');
+        $day = CarbonImmutable::instance($date)->setTimezone($timezone)->startOfDay();
         $dayStart = $day->startOfDay();
         $dayEnd = $day->endOfDay();
-        $now = CarbonImmutable::now();
+        $now = CarbonImmutable::now($timezone);
 
         $allowedSources = match ($type) {
             'reservation' => [RoomBlockSource::Reservation],
@@ -58,13 +71,16 @@ class RoomMonitoringService
         };
 
         $blocks = RoomBlock::query()
-            ->with(['room.building', 'checkin.submitter', 'checkin.reviewer'])
-            ->active()
+            ->with(['room', 'checkin.submitter'])
+            ->where(fn (Builder $query): Builder => $query
+                ->where('is_active', true)
+                ->orWhere(fn (Builder $released): Builder => $released
+                    ->where('source_type', RoomBlockSource::Schedule)
+                    ->whereNotNull('released_at')))
             ->overlapping($dayStart, $dayEnd)
             ->whereIn('source_type', $allowedSources)
             ->where(fn (Builder $query): Builder => $query
                 ->where('source_type', '!=', RoomBlockSource::Schedule)
-                ->orWhereNull('schedule_version_id')
                 ->orWhereIn('schedule_version_id', ScheduleVersion::query()->published()->select('id')))
             ->when($roomId !== null, fn (Builder $query): Builder => $query->where('room_id', $roomId))
             ->orderBy('start_at')
@@ -75,9 +91,12 @@ class RoomMonitoringService
                 'items' => collect(),
                 'summary' => [
                     'active_now' => 0,
-                    'checked_in' => 0,
+                    'verified' => 0,
+                    'pending_review' => 0,
                     'overdue_checkin' => 0,
                     'flagged' => 0,
+                    'needs_review' => 0,
+                    'released' => 0,
                     'total' => 0,
                 ],
             ];
@@ -85,14 +104,25 @@ class RoomMonitoringService
 
         $scheduleIds = $blocks->where('source_type', RoomBlockSource::Schedule)->pluck('source_id')->filter()->unique()->values()->all();
         $reservationIds = $blocks->where('source_type', RoomBlockSource::Reservation)->pluck('source_id')->filter()->unique()->values()->all();
+        $roomIds = $blocks->pluck('room_id')->filter()->unique()->values()->all();
 
         $sessions = $scheduleIds === []
             ? collect()
-            : ScheduleSession::query()->with(['participants', 'lecturers'])->whereKey($scheduleIds)->get()->keyBy('id');
+            : ScheduleSession::query()->with(['participants'])->whereKey($scheduleIds)->get()->keyBy('id');
 
         $reservations = $reservationIds === []
             ? collect()
-            : Reservation::query()->with(['classGroup', 'creator', 'sessionReschedule', 'checkin.submitter', 'checkin.reviewer'])->whereKey($reservationIds)->get()->keyBy('id');
+            : Reservation::query()->with(['classGroup', 'creator', 'sessionReschedule', 'checkin.submitter'])->whereKey($reservationIds)->get()->keyBy('id');
+
+        $closureBlocksByRoom = $roomIds === []
+            ? collect()
+            : RoomBlock::query()
+                ->where('source_type', RoomBlockSource::Closure)
+                ->active()
+                ->overlapping($dayStart, $dayEnd)
+                ->whereIn('room_id', $roomIds)
+                ->get(['room_id', 'start_at', 'end_at'])
+                ->groupBy('room_id');
 
         $rescheduleClassIds = $reservations
             ->map(fn (Reservation $reservation): ?string => $reservation->sessionReschedule?->participant_key)
@@ -108,24 +138,24 @@ class RoomMonitoringService
 
         $rescheduleClasses = $rescheduleClassIds->isEmpty()
             ? collect()
-            : ClassGroup::query()->whereKey($rescheduleClassIds->unique()->all())->orderBy('name')->get()->keyBy('id');
+            : ClassGroup::withTrashed()->whereKey($rescheduleClassIds->unique()->all())->orderBy('name')->get()->keyBy('id');
 
         $activeKetisByClass = $this->activeKetisByClass($classGroupIds, $day);
 
         $scheduleCheckins = $scheduleIds === []
             ? collect()
             : RoomCheckin::query()
-                ->with(['submitter', 'reviewer'])
+                ->with(['submitter'])
                 ->where('source_type', 'schedule')
                 ->whereDate('occurrence_date', $day->toDateString())
                 ->whereIn('schedule_session_id', $scheduleIds)
                 ->get()
                 ->keyBy(fn (RoomCheckin $checkin): string => "{$checkin->schedule_session_id}|{$checkin->room_id}");
 
-        $items = $blocks->map(function (RoomBlock $block) use ($sessions, $reservations, $rescheduleClasses, $activeKetisByClass, $scheduleCheckins, $now): array {
+        $items = $blocks->map(function (RoomBlock $block) use ($sessions, $reservations, $rescheduleClasses, $activeKetisByClass, $scheduleCheckins, $closureBlocksByRoom, $now, $timezone): array {
             $sourceType = $block->source_type === RoomBlockSource::Reservation ? 'reservation' : 'schedule';
-            $startAt = CarbonImmutable::instance($block->start_at);
-            $endAt = CarbonImmutable::instance($block->end_at);
+            $startAt = CarbonImmutable::instance($block->start_at)->setTimezone($timezone);
+            $endAt = CarbonImmutable::instance($block->end_at)->setTimezone($timezone);
 
             if ($sourceType === 'reservation') {
                 /** @var Reservation|null $reservation */
@@ -179,10 +209,28 @@ class RoomMonitoringService
                     : 'Belum ada Keti';
             }
 
-            $checkinStatus = $this->resolveCheckinStatus($sourceType, $startAt, $endAt, $now, $checkin, $hasActiveKeti);
+            $isReleased = $sourceType === 'schedule' && $block->released_at !== null;
+            $isClosed = $sourceType === 'schedule'
+                && $closureBlocksByRoom->get($block->room_id, collect())->contains(
+                    fn (RoomBlock $closure): bool => $closure->start_at->lessThan($endAt) && $closure->end_at->greaterThan($startAt)
+                );
+
+            $checkinStatus = $this->resolveCheckinStatus(
+                $sourceType,
+                $startAt,
+                $endAt,
+                $now,
+                $checkin,
+                $hasActiveKeti,
+                $isReleased,
+                $isClosed,
+            );
             $canRelease = $sourceType === 'schedule'
                 && $block->is_active
+                && ! $isReleased
+                && ! $isClosed
                 && $checkin === null
+                && $startAt->isSameDay($now)
                 && $endAt->greaterThan($now);
 
             return [
@@ -198,30 +246,52 @@ class RoomMonitoringService
                 'checkin' => $checkin,
                 'checkin_status' => $checkinStatus,
                 'can_release' => $canRelease,
+                'is_released' => $isReleased,
+                'release_reason' => $block->release_reason,
+                'released_at' => $block->released_at,
             ];
         })->sortBy([
             fn (array $a, array $b): int => $a['start_at'] <=> $b['start_at'],
-            fn (array $a, array $b): int => strnatcmp($a['room']->name, $b['room']->name),
+            fn (array $a, array $b): int => strnatcmp($a['room']?->name ?? '', $b['room']?->name ?? ''),
         ])->values();
 
+        $verified = $items->where('checkin_status', 'verified')->count();
+        $pendingReview = $items->where('checkin_status', 'pending_review')->count();
+        $flagged = $items->where('checkin_status', 'flagged')->count();
+
         $summary = [
-            'active_now' => $items->filter(fn (array $item): bool => $item['start_at']->lessThanOrEqualTo($now) && $item['end_at']->greaterThan($now))->count(),
-            'checked_in' => $items->where('checkin_status', 'verified')->count(),
+            'active_now' => $items->filter(fn (array $item): bool => $this->isLiveItem($item, $now))->count(),
+            'verified' => $verified,
+            'pending_review' => $pendingReview,
             'overdue_checkin' => $items->where('checkin_status', 'overdue_checkin')->count(),
-            'flagged' => $items->where('checkin_status', 'flagged')->count(),
+            'flagged' => $flagged,
+            'needs_review' => $pendingReview + $flagged,
+            'released' => $items->where('checkin_status', 'released')->count(),
             'total' => $items->count(),
         ];
 
         if ($statusFilter !== null && $statusFilter !== '') {
-            $items = $statusFilter === 'active_now'
-                ? $items->filter(fn (array $item): bool => $item['start_at']->lessThanOrEqualTo($now) && $item['end_at']->greaterThan($now))->values()
-                : $items->where('checkin_status', $statusFilter)->values();
+            $items = match ($statusFilter) {
+                'active_now' => $items->filter(fn (array $item): bool => $this->isLiveItem($item, $now))->values(),
+                'needs_review' => $items->filter(fn (array $item): bool => in_array($item['checkin_status'], ['pending_review', 'flagged'], true))->values(),
+                default => $items->where('checkin_status', $statusFilter)->values(),
+            };
         }
 
         return [
             'items' => $items,
             'summary' => $summary,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function isLiveItem(array $item, CarbonImmutable $now): bool
+    {
+        return ! in_array($item['checkin_status'], ['released', 'closed'], true)
+            && $item['start_at']->lessThanOrEqualTo($now)
+            && $item['end_at']->greaterThan($now);
     }
 
     /**
@@ -248,7 +318,7 @@ class RoomMonitoringService
 
     /**
      * @param  'reservation'|'schedule'  $sourceType
-     * @return 'verified'|'flagged'|'overdue_checkin'|'awaiting_checkin'|'no_keti'|'upcoming'|'missed'
+     * @return 'verified'|'pending_review'|'flagged'|'overdue_checkin'|'awaiting_checkin'|'no_keti'|'upcoming'|'missed'|'released'|'closed'
      */
     private function resolveCheckinStatus(
         string $sourceType,
@@ -257,11 +327,23 @@ class RoomMonitoringService
         CarbonImmutable $now,
         ?RoomCheckin $checkin,
         bool $hasActiveKeti,
+        bool $isReleased,
+        bool $isClosed,
     ): string {
+        if ($isReleased) {
+            return 'released';
+        }
+
         if ($checkin !== null) {
-            return $checkin->verification_status === CheckinVerificationStatus::Flagged
-                ? 'flagged'
-                : 'verified';
+            return match ($checkin->verification_status) {
+                CheckinVerificationStatus::Flagged => 'flagged',
+                CheckinVerificationStatus::Verified => 'verified',
+                CheckinVerificationStatus::Submitted => 'pending_review',
+            };
+        }
+
+        if ($isClosed) {
+            return 'closed';
         }
 
         if (! $hasActiveKeti) {

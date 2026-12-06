@@ -60,8 +60,10 @@ class MyClassController extends Controller
             ? RoomBlock::query()
                 ->where('source_type', RoomBlockSource::Schedule)
                 ->where('schedule_version_id', $officialVersion->id)
-                ->where('is_active', true)
+                ->where(fn ($query) => $query->where('is_active', true)->orWhereNotNull('released_at'))
                 ->whereBetween('start_at', [$date, $date->endOfDay()])
+                ->orderBy('is_active')
+                ->orderBy('id')
                 ->get()
                 ->keyBy(fn (RoomBlock $block): string => "{$block->source_id}|{$block->start_at->format('Y-m-d H:i:s')}")
             : collect();
@@ -84,7 +86,10 @@ class MyClassController extends Controller
                 $block = $session->blocksRoom()
                     ? $scheduleBlocks->get("{$session->id}|{$start->format('Y-m-d H:i:s')}")
                     : null;
-                $blockEnd = $block !== null ? CarbonImmutable::instance($block->end_at)->min($scheduledEnd) : $scheduledEnd;
+                $isReleased = $block !== null && $block->released_at !== null;
+                $blockEnd = ($block !== null && $block->is_active)
+                    ? CarbonImmutable::instance($block->end_at)->min($scheduledEnd)
+                    : $scheduledEnd;
                 $reschedule = $session->blocksRoom() ? $locator->activeRescheduleFor($session, $start) : null;
                 $reschedule?->loadMissing(['reservation.room', 'lecturers', 'originalRoom']);
 
@@ -92,12 +97,13 @@ class MyClassController extends Controller
                     && $reschedule->isOnline()
                     && $reschedule->effectiveStart()->equalTo($start);
 
-                $finishedEarly = $session->blocksRoom() && $reschedule === null && $blockEnd->lessThan($scheduledEnd);
+                $finishedEarly = $session->blocksRoom() && $reschedule === null && ! $isReleased && $blockEnd->lessThan($scheduledEnd);
                 $checkin = $session->blocksRoom() ? $scheduleCheckins->get($session->id) : null;
                 $canCheckIn = $session->blocksRoom()
                     && $reschedule === null
                     && $block !== null
                     && $block->is_active
+                    && ! $isReleased
                     && $now->greaterThanOrEqualTo($start->subMinutes((int) config('sicma.checkin.schedule_open_minutes_before', 15)))
                     && $now->lessThan($blockEnd);
 
@@ -110,6 +116,8 @@ class MyClassController extends Controller
                     'end' => $scheduledEnd,
                     'actualEnd' => $blockEnd,
                     'finishedEarly' => $finishedEarly,
+                    'is_released' => $isReleased,
+                    'release_reason' => $isReleased ? $block->release_reason : null,
                     'reschedule' => $reschedule,
                     'checkin' => $checkin,
                     'canCheckIn' => $canCheckIn,
@@ -125,6 +133,7 @@ class MyClassController extends Controller
                         $session->mode === SessionMode::Online => 'online',
                         $sameSlotOnline => 'switched_online',
                         $reschedule !== null => 'moved',
+                        $isReleased => 'released',
                         $finishedEarly || $scheduledEnd->lessThanOrEqualTo($now) => 'finished',
                         $start->lessThanOrEqualTo($now) => 'ongoing',
                         default => 'upcoming',

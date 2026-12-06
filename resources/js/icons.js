@@ -54,6 +54,7 @@ export {
     Heart,
     History,
     Image,
+    ImageOff,
     Info,
     Layers,
     LayoutGrid,

@@ -41,14 +41,23 @@ class ScheduleBlockBuilder
             $existingBlocks = RoomBlock::query()
                 ->whereBelongsTo($version, 'scheduleVersion')
                 ->where('source_type', RoomBlockSource::Schedule)
-                ->where('is_active', true)
-                ->get(['source_id', 'room_id', 'start_at', 'end_at'])
+                ->where(fn ($query) => $query->where('is_active', true)->orWhereNotNull('released_at'))
+                ->get(['source_id', 'room_id', 'start_at', 'end_at', 'is_active', 'released_at', 'released_by', 'release_reason'])
                 ->keyBy(fn (RoomBlock $block): string => "{$block->source_id}|{$block->start_at->format('Y-m-d H:i:s')}");
 
             $rows = array_map(function (array $row) use ($existingBlocks): array {
                 $existing = $existingBlocks->get("{$row['source_id']}|{$row['start_at']}");
 
-                if ($existing !== null && $existing->room_id === $row['room_id']) {
+                $row['released_at'] = null;
+                $row['released_by'] = null;
+                $row['release_reason'] = null;
+
+                if ($existing !== null && $existing->released_at !== null) {
+                    $row['is_active'] = false;
+                    $row['released_at'] = $existing->released_at->format('Y-m-d H:i:s');
+                    $row['released_by'] = $existing->released_by;
+                    $row['release_reason'] = $existing->release_reason;
+                } elseif ($existing !== null && $existing->is_active && $existing->room_id === $row['room_id']) {
                     $existingEnd = $existing->end_at->format('Y-m-d H:i:s');
 
                     if ($existingEnd < $row['end_at']) {

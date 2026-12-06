@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { canBackgroundRefresh, captureFields, restoreFields, hasFormChanges, isEditingField, navigationState, formActionUrl, registerStatusPolling, notifyToast, clearToasts } from '../../resources/js/navigation.js';
-import { morphNode } from '../../resources/js/navigation/dom-morph.js';
+import { morphNode, normalizeSignature, pageSignature, syncBodyDialogs, syncVolatileNodes } from '../../resources/js/navigation/dom-morph.js';
 import { installRealtimePush, parseReverbConfig } from '../../resources/js/realtime.js';
 
 function input(name, value = '', extra = {}) {
@@ -450,4 +450,177 @@ test('statusPolling job otomatis menavigasi ke inspect_url saat selesai dan fall
     } finally {
         Object.assign(globalThis, originals);
     }
+});
+
+function createMockDialog(name, innerHtml, { open = false, modalOpenAttr = 'false' } = {}) {
+    const attrs = new Map([['data-modal-name', name]]);
+    if (open) attrs.set('open', '');
+    if (modalOpenAttr !== null) attrs.set('data-modal-open', modalOpenAttr);
+
+    const dialog = {
+        nodeType: 1,
+        tagName: 'DIALOG',
+        open,
+        dataset: { modalName: name },
+        parentNode: null,
+        hasAttribute: (attr) => attrs.has(attr),
+        getAttribute: (attr) => attrs.get(attr) ?? null,
+        get outerHTML() {
+            const attrText = Array.from(attrs.entries())
+                .map(([key, val]) => (val === '' ? key : `${key}="${val}"`))
+                .join(' ');
+            return `<dialog ${attrText}>${innerHtml}</dialog>`;
+        },
+        remove() {
+            if (!this.parentNode) return;
+            const idx = this.parentNode.children.indexOf(this);
+            if (idx !== -1) this.parentNode.children.splice(idx, 1);
+            this.parentNode = null;
+        },
+        replaceWith(nextNode) {
+            if (!this.parentNode) return;
+            const idx = this.parentNode.children.indexOf(this);
+            if (idx !== -1) {
+                this.parentNode.children.splice(idx, 1, nextNode);
+                nextNode.parentNode = this.parentNode;
+            }
+            this.parentNode = null;
+        },
+    };
+    return dialog;
+}
+
+function createMockDoc({ bodyChildren = [], headerHtml = '', mainHtml = '' } = {}) {
+    const body = {
+        children: bodyChildren,
+        querySelector: (selector) => (selector === '[data-toast-host]'
+            ? body.children.find((child) => child.hasAttribute?.('data-toast-host')) ?? null
+            : null),
+        insertBefore(node, ref) {
+            node.parentNode = body;
+            const idx = body.children.indexOf(ref);
+            if (idx === -1) body.children.push(node);
+            else body.children.splice(idx, 0, node);
+        },
+        appendChild(node) {
+            node.parentNode = body;
+            body.children.push(node);
+        },
+    };
+    for (const child of bodyChildren) child.parentNode = body;
+
+    return {
+        body,
+        importNode: (node) => ({ ...node, parentNode: null }),
+        querySelector: (selector) => {
+            if (selector === 'header') return { innerHTML: headerHtml };
+            if (selector === 'main') return { innerHTML: mainHtml };
+            return null;
+        },
+    };
+}
+
+test('syncBodyDialogs menambah modal baru sebelum toast host, memperbarui modal tertutup, dan tidak menyentuh modal terbuka', () => {
+    const destroyed = [];
+    const initialized = [];
+    const iconRendered = [];
+    const alpineMock = {
+        destroyTree: (el) => destroyed.push(el.dataset.modalName),
+        initTree: (el) => initialized.push(el.dataset.modalName),
+    };
+
+    const unchangedClosed = createMockDialog('modal-unchanged', '<p>Tetap</p>', { open: false, modalOpenAttr: 'false' });
+    const changedClosed = createMockDialog('modal-changed', '<p>Status lama</p>', { open: false, modalOpenAttr: 'false' });
+    const openDialog = createMockDialog('modal-open', '<p>Sedang dibuka</p>', { open: true, modalOpenAttr: 'true' });
+    const removedClosed = createMockDialog('modal-removed', '<p>Sudah tidak ada</p>', { open: false, modalOpenAttr: 'false' });
+    const toastHost = {
+        nodeType: 1,
+        tagName: 'DIV',
+        hasAttribute: (attr) => attr === 'data-toast-host',
+        getAttribute: () => '',
+    };
+
+    const currentDoc = createMockDoc({
+        bodyChildren: [unchangedClosed, changedClosed, openDialog, removedClosed, toastHost],
+    });
+
+    const nextUnchanged = createMockDialog('modal-unchanged', '<p>Tetap</p>', { open: false, modalOpenAttr: null });
+    const nextChanged = createMockDialog('modal-changed', '<p>Status baru</p>', { open: false, modalOpenAttr: null });
+    const nextOpenUpdated = createMockDialog('modal-open', '<p>Update ditahan saat terbuka</p>', { open: true, modalOpenAttr: null });
+    const nextAdded = createMockDialog('modal-added', '<p>Modal baru</p>', { open: false, modalOpenAttr: null });
+
+    const nextDoc = createMockDoc({
+        bodyChildren: [nextUnchanged, nextChanged, nextOpenUpdated, nextAdded],
+    });
+
+    syncBodyDialogs(currentDoc, nextDoc, alpineMock, (el) => iconRendered.push(el.dataset.modalName));
+
+    assert.deepEqual(destroyed.sort(), ['modal-changed', 'modal-removed']);
+    assert.deepEqual(initialized.sort(), ['modal-added', 'modal-changed']);
+    assert.deepEqual(iconRendered.sort(), ['modal-added', 'modal-changed']);
+
+    const names = currentDoc.body.children.map((el) => el.dataset?.modalName || 'toast-host');
+    assert.deepEqual(names, ['modal-unchanged', 'modal-changed', 'modal-open', 'modal-added', 'toast-host']);
+    assert.equal(currentDoc.body.children[2], openDialog);
+    assert.match(currentDoc.body.children[1].outerHTML, /Status baru/);
+});
+
+test('data-morph-volatile mengabaikan perubahan menit Diperbarui di pageSignature dan memperbarui teks in-place tanpa merusak x-data', () => {
+    const currentVolatile = { tagName: 'SPAN', textContent: 'Diperbarui 01:52 WITA' };
+    const nextVolatile = { tagName: 'SPAN', textContent: 'Diperbarui 01:53 WITA' };
+
+    const doc1 = createMockDoc({
+        mainHtml: '<h1>Monitoring</h1><span data-morph-volatile>Diperbarui 01:52 WITA</span><div>Konten</div>',
+    });
+    const doc2 = createMockDoc({
+        mainHtml: '<h1>Monitoring</h1><span data-morph-volatile>Diperbarui 01:53 WITA</span><div>Konten</div>',
+    });
+
+    assert.equal(pageSignature(doc1), pageSignature(doc2));
+    assert.equal(
+        normalizeSignature('<p>Sabtu, 7 Des • Diperbarui 01:52 WITA</p>'),
+        normalizeSignature('<p>Sabtu, 7 Des • Diperbarui 01:53 WITA</p>'),
+    );
+
+    syncVolatileNodes(
+        { querySelectorAll: () => [currentVolatile] },
+        { querySelectorAll: () => [nextVolatile] },
+    );
+    assert.equal(currentVolatile.textContent, 'Diperbarui 01:53 WITA');
+
+    let destroyed = false;
+    let replaced = false;
+    const volatileChildCurrent = { tagName: 'SPAN', textContent: 'Diperbarui 01:52 WITA' };
+    const volatileChildNext = { tagName: 'SPAN', textContent: 'Diperbarui 01:53 WITA' };
+
+    const currentAlpine = {
+        nodeType: 1,
+        tagName: 'DIV',
+        id: 'header-box',
+        dataset: {},
+        outerHTML: '<div id="header-box" x-data="box"><span data-morph-volatile>Diperbarui 01:52 WITA</span></div>',
+        hasAttribute: (name) => name === 'x-data',
+        getAttribute: () => null,
+        querySelectorAll: (sel) => (sel === '[data-morph-volatile]' ? [volatileChildCurrent] : []),
+        replaceWith: () => { replaced = true; },
+    };
+    const nextAlpine = {
+        nodeType: 1,
+        tagName: 'DIV',
+        id: 'header-box',
+        dataset: {},
+        outerHTML: '<div id="header-box" x-data="box"><span data-morph-volatile>Diperbarui 01:53 WITA</span></div>',
+        hasAttribute: (name) => name === 'x-data',
+        getAttribute: () => null,
+        querySelectorAll: (sel) => (sel === '[data-morph-volatile]' ? [volatileChildNext] : []),
+    };
+
+    morphNode(currentAlpine, nextAlpine, true, {
+        destroyTree: () => { destroyed = true; },
+        initTree: () => {},
+    });
+
+    assert.equal(destroyed, false);
+    assert.equal(replaced, false);
+    assert.equal(volatileChildCurrent.textContent, 'Diperbarui 01:53 WITA');
 });

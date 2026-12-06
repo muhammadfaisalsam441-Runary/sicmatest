@@ -42,6 +42,7 @@ Route::get('/reservasi/gagal', [ReservationController::class, 'failed'])->name('
 Route::get('/reservasi/{reservation}', [ReservationController::class, 'show'])->name('reservations.show');
 Route::get('/reservasi/{reservation}/status', [ReservationController::class, 'status'])->name('reservations.status');
 Route::post('/reservasi/{reservation}/mulai', [ReservationController::class, 'start'])->name('reservations.start');
+Route::post('/reservasi/{reservation}/checkin', [CheckinController::class, 'storeReservation'])->middleware('throttle:20,1')->name('reservations.checkin');
 Route::post('/reservasi/{reservation}/selesai', [ReservationController::class, 'finish'])->name('reservations.finish');
 Route::post('/reservasi/{reservation}/batal', [ReservationController::class, 'cancel'])->name('reservations.cancel');
 Route::post('/reservasi/{reservation}/perpanjang', [ReservationController::class, 'extend'])->name('reservations.extend');

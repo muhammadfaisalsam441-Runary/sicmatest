@@ -12,7 +12,16 @@
     'reasonPlaceholder' => 'Contoh: ruang dipakai kegiatan jurusan',
 ])
 
-<x-modal :name="$name" width="max-w-md" :labelled-by="$name.'-title'">
+@php
+    $postedDialogId = old('_dialog_id');
+    $matchesThisDialog = blank($postedDialogId)
+        ? ($reason && $errors->has('reason'))
+        : $postedDialogId === $name;
+    $dialogError = $matchesThisDialog && isset($errors) ? collect($errors->getBags())->flatMap->all()->first() : null;
+    $reasonErrorKey = $matchesThisDialog ? 'reason' : '__none_'.$name;
+@endphp
+
+<x-modal :name="$name" width="max-w-md" :labelled-by="$name.'-title'" :show="$postedDialogId === $name && $dialogError !== null">
     <form method="POST"
           action="{{ $action }}"
           x-data="{ submitting: false }"
@@ -21,6 +30,7 @@
           x-on:sicma:form-complete.window="submitting = false"
           class="flex flex-col gap-5">
         @csrf
+        <input type="hidden" name="_dialog_id" value="{{ $name }}">
         @unless (strtoupper($method) === 'POST')
             @method($method)
         @endunless
@@ -45,15 +55,14 @@
             {{ $slot }}
         </div>
 
-        @php($dialogError = isset($errors) ? collect($errors->getBags())->flatMap->all()->first() : null)
         @if ($dialogError)
             <x-alert variant="danger">{{ $dialogError }}</x-alert>
         @endif
 
         @if ($reason)
             @php($reasonId = $name.'-reason')
-            <x-field :label="$reason" name="reason" :for="$reasonId" error-key="reason" :required="$reasonRequired">
-                <x-textarea name="reason" :id="$reasonId" :placeholder="$reasonPlaceholder" :required="$reasonRequired" />
+            <x-field :label="$reason" name="reason" :for="$reasonId" :error-key="$reasonErrorKey" :required="$reasonRequired">
+                <x-textarea name="reason" :id="$reasonId" :error-key="$reasonErrorKey" maxlength="255" :placeholder="$reasonPlaceholder" :required="$reasonRequired" />
             </x-field>
         @endif
 

@@ -84,7 +84,7 @@ export function tableScrollBox() {
         },
 
         closeFullscreen() {
-            if (!this.fullscreen) return;
+            if (!this.fullscreen || document.querySelector('dialog[open]')) return;
             this.fullscreen = false;
         },
 

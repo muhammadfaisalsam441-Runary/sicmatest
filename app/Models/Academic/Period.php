@@ -3,6 +3,7 @@
 namespace App\Models\Academic;
 
 use App\Enums\ScheduleVersionStatus;
+use App\Models\Lecturer\LecturerLoadTarget;
 use App\Models\Scheduling\ScheduleVersion;
 use App\Models\Scheduling\SchedulingRule;
 use Database\Factories\PeriodFactory;
@@ -13,6 +14,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 /**
  * Periode/semester akademik, mis. "Ganjil 2026/2027".
@@ -80,6 +82,78 @@ class Period extends Model
     public function scheduleVersions(): HasMany
     {
         return $this->hasMany(ScheduleVersion::class);
+    }
+
+    /**
+     * @return HasMany<LecturerLoadTarget, $this>
+     */
+    public function loadTargets(): HasMany
+    {
+        return $this->hasMany(LecturerLoadTarget::class);
+    }
+
+    /**
+     * Salin target dan batas maksimum SKS dosen dari periode sumber ke periode ini tanpa menimpa yang sudah ada.
+     */
+    public function copyLoadTargetsFrom(?self $preferredSource = null): int
+    {
+        $source = null;
+
+        if ($preferredSource !== null && $preferredSource->id !== $this->id && $preferredSource->loadTargets()->exists()) {
+            $source = $preferredSource;
+        }
+
+        if ($source === null) {
+            $source = static::query()
+                ->whereKeyNot($this->id)
+                ->whereHas('loadTargets')
+                ->latest('start_date')
+                ->latest('id')
+                ->first();
+        }
+
+        if ($source === null) {
+            return 0;
+        }
+
+        $copied = 0;
+        $targets = $source->loadTargets()
+            ->orderBy('id')
+            ->get(['lecturer_id', 'target_sks', 'min_sks', 'max_sks']);
+
+        foreach ($targets as $target) {
+            $record = $this->loadTargets()->firstOrCreate(
+                ['lecturer_id' => $target->lecturer_id],
+                [
+                    'target_sks' => $target->target_sks,
+                    'min_sks' => $target->min_sks,
+                    'max_sks' => $target->max_sks,
+                ],
+            );
+
+            if ($record->wasRecentlyCreated) {
+                $copied++;
+            }
+        }
+
+        return $copied;
+    }
+
+    /**
+     * Periksa apakah sudah ada periode lain dengan nama yang sama (tidak peka huruf besar/kecil & spasi ganda).
+     */
+    public static function hasDuplicateName(string $name, ?int $ignoreId = null): bool
+    {
+        $normalized = Str::lower(Str::squish($name));
+
+        if ($normalized === '') {
+            return false;
+        }
+
+        return static::query()
+            ->when($ignoreId !== null, fn (Builder $query): Builder => $query->whereKeyNot($ignoreId))
+            ->get(['id', 'name'])
+            ->contains(fn (self $period): bool => Str::lower(Str::squish((string) $period->name)) === $normalized);
     }
 
     /**

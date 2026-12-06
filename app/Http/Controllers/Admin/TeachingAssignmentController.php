@@ -240,14 +240,24 @@ class TeachingAssignmentController extends Controller
     {
         $validated = $request->validate(['fingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/']]);
         $result = $allocator->apply($validated['fingerprint']);
+        $assigned = $result['assigned'] ?? 0;
         $trimmed = $result['trimmed'] ?? 0;
         $moved = $result['count'];
 
-        $title = match (true) {
-            $trimmed > 0 && $moved > 0 => "{$trimmed} mitra berlebih dirampingkan dan {$moved} penugasan dipindah.",
-            $trimmed > 0 => "{$trimmed} mitra berlebih dirampingkan agar maksimal 2 dosen per kelas.",
-            default => "{$moved} penugasan kelas berhasil dibagi ulang.",
-        };
+        $parts = [];
+        if ($assigned > 0) {
+            $parts[] = "{$assigned} penugasan awal diisi";
+        }
+        if ($trimmed > 0) {
+            $parts[] = "{$trimmed} mitra berlebih dirampingkan";
+        }
+        if ($moved > 0) {
+            $parts[] = "{$moved} penugasan dipindah";
+        }
+
+        $title = $parts !== []
+            ? implode(', ', $parts).'.'
+            : 'Pembagian beban berhasil diterapkan.';
 
         return to_route('admin.teaching.index')
             ->with('allocation_draft', $result['draft_id'])

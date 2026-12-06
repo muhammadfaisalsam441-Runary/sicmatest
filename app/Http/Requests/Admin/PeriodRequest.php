@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Academic\Period;
+use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -25,8 +27,20 @@ class PeriodRequest extends FormRequest
      */
     public function rules(): array
     {
+        $periodParam = $this->route('period');
+        $periodId = $periodParam instanceof Period ? $periodParam->id : (is_numeric($periodParam) ? (int) $periodParam : null);
+
         return [
-            'name' => ['required', 'string', 'max:60'],
+            'name' => [
+                'required',
+                'string',
+                'max:60',
+                function (string $attribute, mixed $value, Closure $fail) use ($periodId): void {
+                    if (Period::hasDuplicateName((string) $value, $periodId)) {
+                        $fail("Semester dengan nama \"{$value}\" sudah ada. Gunakan nama lain.");
+                    }
+                },
+            ],
             'start_date' => ['required', 'date'],
             'end_date' => ['required', 'date', 'after:start_date'],
             'uts_start' => ['nullable', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],

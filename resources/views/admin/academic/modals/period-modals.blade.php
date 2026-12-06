@@ -57,6 +57,14 @@
                 </span>
             </label>
             <label class="flex items-start gap-2.5 cursor-pointer">
+                <input type="hidden" name="copy_load_targets" value="0">
+                <input type="checkbox" name="copy_load_targets" value="1" class="mt-0.5 size-4 accent-primary" @checked(old('copy_load_targets', true))>
+                <span>
+                    <strong class="block text-ink">Salin target &amp; maksimum SKS dosen</strong>
+                    <span class="text-xs text-muted">Menyalin target dan batas maksimum SKS dosen dari semester sebelumnya agar tidak perlu diisi ulang.</span>
+                </span>
+            </label>
+            <label class="flex items-start gap-2.5 cursor-pointer">
                 <input type="hidden" name="auto_generate_offerings" value="0">
                 <input type="checkbox" name="auto_generate_offerings" value="1" class="mt-0.5 size-4 accent-primary" @checked(old('auto_generate_offerings', true))>
                 <span>

@@ -297,6 +297,8 @@ class AcademicCalendarSpreadsheetService
                             $created->timeSlots()->create($slot);
                         }
 
+                        $created->copyLoadTargetsFrom($activePeriod);
+
                         $periodsByLowerName->put($lookupKey, $created);
                         $periodsCreated++;
                         $affectedPeriodIds[$created->id] = true;

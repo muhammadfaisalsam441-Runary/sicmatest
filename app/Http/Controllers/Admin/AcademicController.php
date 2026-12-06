@@ -163,13 +163,16 @@ class AcademicController extends Controller
     {
         $data = $request->validated();
         $copySlots = $request->boolean('copy_time_slots', true);
+        $copyLoadTargets = $request->boolean('copy_load_targets', true);
         $autoGenerate = $request->boolean('auto_generate_offerings', true);
         $activateNow = $request->boolean('activate_now', true);
 
         $previousPeriod = Period::query()->active()->with('timeSlots')->first()
             ?? Period::query()->with('timeSlots')->latest('start_date')->latest('id')->first();
 
-        $newPeriod = DB::transaction(function () use ($data, $copySlots, $activateNow, $previousPeriod): Period {
+        $copiedTargets = 0;
+
+        $newPeriod = DB::transaction(function () use ($data, $copySlots, $copyLoadTargets, $activateNow, $previousPeriod, &$copiedTargets): Period {
             if ($activateNow) {
                 Period::query()->where('is_active', true)->update(['is_active' => false]);
             }
@@ -198,6 +201,10 @@ class AcademicController extends Controller
                 $created->timeSlots()->create($slot);
             }
 
+            if ($copyLoadTargets) {
+                $copiedTargets = $created->copyLoadTargetsFrom($previousPeriod);
+            }
+
             return $created;
         });
 
@@ -210,11 +217,19 @@ class AcademicController extends Controller
             'name' => $newPeriod->name,
             'is_active' => $newPeriod->is_active,
             'auto_generated_offerings' => $generated['created'],
+            'copied_load_targets' => $copiedTargets,
         ]);
         AvailabilityCache::bust();
 
-        $message = $generated['created'] > 0
-            ? "{$generated['created']} penawaran perkuliahan otomatis dibuat untuk {$generated['classes_covered']} kelas."
+        $parts = [];
+        if ($generated['created'] > 0) {
+            $parts[] = "{$generated['created']} penawaran perkuliahan otomatis dibuat untuk {$generated['classes_covered']} kelas";
+        }
+        if ($copiedTargets > 0) {
+            $parts[] = "{$copiedTargets} target SKS dosen disalin dari semester sebelumnya";
+        }
+        $message = $parts !== []
+            ? implode(' · ', $parts).'.'
             : 'Kalender semester dan slot jam berhasil disiapkan.';
 
         return to_route('admin.academic.index', ['tab' => $autoGenerate && $generated['created'] > 0 ? 'penawaran' : 'semester'])->with('toast', [

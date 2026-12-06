@@ -21,6 +21,7 @@ class DatabaseSeeder extends Seeder
             AcademicSeeder::class,
             GenapCourseCatalogSeeder::class,
             LecturerRosterSeeder::class,
+            LecturerExpertiseSeeder::class,
             AccountSeeder::class,
             ScheduleSeeder::class,
         ]);

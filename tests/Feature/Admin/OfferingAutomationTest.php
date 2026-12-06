@@ -9,11 +9,15 @@ use App\Models\Academic\Course;
 use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
 use App\Models\Lecturer\Lecturer;
+use App\Models\Lecturer\LecturerExpertise;
+use App\Models\Lecturer\LecturerLoadTarget;
 use App\Models\Lecturer\TeachingAssignment;
 use App\Models\User\User;
 use App\Services\Academic\OfferingGeneratorService;
 use Database\Seeders\AcademicSeeder;
 use Database\Seeders\GenapCourseCatalogSeeder;
+use Database\Seeders\LecturerExpertiseSeeder;
+use Database\Seeders\LecturerRosterSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -537,5 +541,108 @@ class OfferingAutomationTest extends TestCase
             ->and((int) $coursesGenap[$ganjilCourse->id]->offerings_count)->toBe(1)
             ->and((int) $coursesGenap[$genapCourse->id]->active_offerings_count)->toBe(1)
             ->and((int) $coursesGenap[$genapCourse->id]->offerings_count)->toBe(1);
+    }
+
+    public function test_lecturer_expertise_seeder_seeds_132_lecturers_covers_all_146_courses_and_respects_exclusions(): void
+    {
+        $this->seed([
+            AcademicSeeder::class,
+            GenapCourseCatalogSeeder::class,
+            LecturerRosterSeeder::class,
+        ]);
+
+        $lecturer = Lecturer::query()->where('name', 'Alifya NFH, S.Pd., M.Pd.')->firstOrFail();
+        $excludedCourse = Course::query()->where('code', '21B33C205')->firstOrFail();
+
+        LecturerExpertise::query()->create([
+            'lecturer_id' => $lecturer->id,
+            'course_id' => $excludedCourse->id,
+            'field' => LecturerExpertise::ADMIN_EXCLUDED,
+        ]);
+
+        $this->seed(LecturerExpertiseSeeder::class);
+
+        expect(Lecturer::query()->count())->toBe(132)
+            ->and(LecturerExpertise::query()->where('field', LecturerExpertise::ADMIN_TEACHING)->distinct('course_id')->count('course_id'))->toBe(146);
+
+        // Pengecualian manual admin tidak ditimpa oleh seeder.
+        $this->assertDatabaseMissing('lecturer_expertises', [
+            'lecturer_id' => $lecturer->id,
+            'course_id' => $excludedCourse->id,
+            'field' => LecturerExpertise::ADMIN_TEACHING,
+        ]);
+
+        $countBefore = LecturerExpertise::query()->count();
+        $this->seed(LecturerExpertiseSeeder::class);
+        expect(LecturerExpertise::query()->count())->toBe($countBefore);
+    }
+
+    public function test_opening_new_semester_copies_lecturer_load_targets_and_rejects_duplicate_name(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->admin()->create();
+
+        $oldPeriod = Period::factory()->create([
+            'name' => 'Ganjil 2026/2027',
+            'start_date' => '2026-09-01',
+            'end_date' => '2027-01-15',
+            'is_active' => true,
+        ]);
+        $lecturerA = Lecturer::factory()->create();
+        $lecturerB = Lecturer::factory()->create();
+
+        LecturerLoadTarget::create([
+            'lecturer_id' => $lecturerA->id,
+            'period_id' => $oldPeriod->id,
+            'target_sks' => 12,
+            'min_sks' => 6,
+            'max_sks' => 16,
+        ]);
+        LecturerLoadTarget::create([
+            'lecturer_id' => $lecturerB->id,
+            'period_id' => $oldPeriod->id,
+            'target_sks' => 8,
+            'min_sks' => null,
+            'max_sks' => 12,
+        ]);
+
+        // Nama duplikat (meski beda huruf besar/spasi) harus ditolak.
+        $this->actingAs($admin)
+            ->post(route('admin.academic.periods.store'), [
+                'name' => '  ganjil   2026/2027  ',
+                'start_date' => '2026-09-02',
+                'end_date' => '2027-01-16',
+            ])
+            ->assertSessionHasErrors('name');
+
+        // Membuka semester baru menyalin target SKS dari semester sebelumnya.
+        $this->actingAs($admin)
+            ->post(route('admin.academic.periods.store'), [
+                'name' => 'Genap 2026/2027',
+                'start_date' => '2027-02-01',
+                'end_date' => '2027-06-20',
+                'copy_time_slots' => '1',
+                'copy_load_targets' => '1',
+                'auto_generate_offerings' => '0',
+                'activate_now' => '1',
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('admin.academic.index', ['tab' => 'semester']));
+
+        $newPeriod = Period::query()->where('name', 'Genap 2026/2027')->firstOrFail();
+
+        $this->assertDatabaseHas('lecturer_load_targets', [
+            'period_id' => $newPeriod->id,
+            'lecturer_id' => $lecturerA->id,
+            'target_sks' => 12,
+            'min_sks' => 6,
+            'max_sks' => 16,
+        ]);
+        $this->assertDatabaseHas('lecturer_load_targets', [
+            'period_id' => $newPeriod->id,
+            'lecturer_id' => $lecturerB->id,
+            'target_sks' => 8,
+            'max_sks' => 12,
+        ]);
     }
 }

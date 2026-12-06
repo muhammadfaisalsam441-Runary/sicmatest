@@ -365,4 +365,76 @@ class TeachingAllocationTest extends TestCase
             ->get(route('admin.teaching.allocation.preview'))->assertForbidden();
         $this->post(route('admin.teaching.allocation.apply'), ['fingerprint' => str_repeat('a', 64)])->assertForbidden();
     }
+
+    public function test_auto_assigns_lead_and_partner_for_empty_offerings_from_expertises_and_load_targets(): void
+    {
+        $course = Course::factory()->create(['name' => 'Basis Data', 'sks' => 3]);
+        $leadCandidate = $this->lecturer('Dosen Kandidat Pengampu', 6, 9);
+        $partnerCandidate = $this->lecturer('Dosen Kandidat Mitra', 3, 6);
+        $excludedCandidate = $this->lecturer('Dosen Dikecualikan', 6, 9);
+        $fullCandidate = $this->lecturer('Dosen Penuh', 2, 2);
+
+        $this->allowCourse($leadCandidate, $course);
+        $this->allowCourse($partnerCandidate, $course);
+        $this->allowCourse($fullCandidate, $course);
+        $excludedCandidate->expertises()->create([
+            'course_id' => $course->id,
+            'field' => LecturerExpertise::ADMIN_EXCLUDED,
+        ]);
+
+        $offering = CourseOffering::factory()->for($this->period)->for($course)->create();
+
+        $plan = $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview'))
+            ->assertOk()
+            ->assertSee('Usulan penugasan awal (kelas belum memiliki dosen)')
+            ->assertSee('Terapkan Pembagian Beban')
+            ->viewData('plan');
+
+        expect($plan['assigns'])->toHaveCount(2);
+
+        $this->post(route('admin.teaching.allocation.apply'), ['fingerprint' => $plan['fingerprint']])
+            ->assertRedirect(route('admin.teaching.index'))
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('teaching_assignments', [
+            'course_offering_id' => $offering->id,
+            'lecturer_id' => $leadCandidate->id,
+            'role' => 'lead',
+        ]);
+        $this->assertDatabaseHas('teaching_assignments', [
+            'course_offering_id' => $offering->id,
+            'lecturer_id' => $partnerCandidate->id,
+            'role' => 'partner',
+        ]);
+        $this->assertDatabaseMissing('teaching_assignments', [
+            'course_offering_id' => $offering->id,
+            'lecturer_id' => $excludedCandidate->id,
+        ]);
+        $this->assertDatabaseMissing('teaching_assignments', [
+            'course_offering_id' => $offering->id,
+            'lecturer_id' => $fullCandidate->id,
+        ]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'teaching_assignment.auto_assigned']);
+
+        // Fingerprint lama harus ditolak setelah penugasan diterapkan.
+        $this->post(route('admin.teaching.allocation.apply'), ['fingerprint' => $plan['fingerprint']])
+            ->assertSessionHasErrors('fingerprint');
+    }
+
+    public function test_empty_offerings_without_eligible_capacity_emit_warning_and_helpful_message(): void
+    {
+        $course = Course::factory()->create(['name' => 'Statistika Lanjut', 'sks' => 3]);
+        CourseOffering::factory()->for($this->period)->for($course)->create();
+
+        $plan = $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview'))
+            ->assertOk()
+            ->assertDontSee('Terapkan Pembagian Beban')
+            ->assertSee('Terdapat 1 penawaran kelas yang belum memiliki dosen pengampu')
+            ->viewData('plan');
+
+        expect($plan['assigns'])->toBe([])
+            ->and($plan['warnings'])->not->toBeEmpty();
+    }
 }

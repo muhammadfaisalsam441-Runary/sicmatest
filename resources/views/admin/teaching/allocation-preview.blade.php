@@ -23,17 +23,27 @@
         ]" />
 
         @php
+            $assignCount = count($plan['assigns'] ?? []);
             $trimCount = count($plan['trims'] ?? []);
             $moveCount = count($plan['moves']);
+            $emptyOfferingsCount = (int) ($plan['empty_offerings_count'] ?? 0);
+            $summaryParts = [];
+            if ($assignCount > 0) {
+                $summaryParts[] = "{$assignCount} penugasan awal diusulkan untuk kelas kosong";
+            }
+            if ($trimCount > 0) {
+                $summaryParts[] = "{$trimCount} mitra berlebih diusulkan dirampingkan";
+            }
+            if ($moveCount > 0) {
+                $summaryParts[] = "{$moveCount} penugasan kelas diusulkan pindah dosen";
+            }
         @endphp
         <x-card>
             <h2 class="font-semibold text-ink">
-                @if ($trimCount > 0 && $moveCount > 0)
-                    {{ $trimCount }} mitra berlebih diusulkan dirampingkan &amp; {{ $moveCount }} penugasan kelas diusulkan pindah dosen
-                @elseif ($trimCount > 0)
-                    {{ $trimCount }} mitra berlebih diusulkan dirampingkan agar maksimal 2 dosen per kelas
+                @if ($summaryParts !== [])
+                    {{ implode(' · ', $summaryParts) }}
                 @else
-                    {{ $moveCount }} penugasan kelas diusulkan pindah dosen
+                    0 penugasan kelas diusulkan pindah dosen
                 @endif
             </h2>
             <p class="mt-2 text-sm font-medium text-ink">Dosen melebihi maksimum {{ collect($plan['loads'])->filter(fn ($load) => $load['max'] !== null && $load['before'] > $load['max'])->count() }} saat ini, menjadi {{ collect($plan['loads'])->filter(fn ($load) => $load['max'] !== null && $load['after'] > $load['max'])->count() }} setelah usulan diterapkan.</p>
@@ -43,12 +53,14 @@
             @error('fingerprint')
                 <p class="mt-3 font-medium text-danger" role="alert">{{ $message }}</p>
             @enderror
-            @if ($trimCount > 0 || $moveCount > 0)
+            @if ($assignCount > 0 || $trimCount > 0 || $moveCount > 0)
                 <form method="POST" action="{{ route('admin.teaching.allocation.apply') }}" class="mt-4">
                     @csrf
                     <input type="hidden" name="fingerprint" value="{{ $plan['fingerprint'] }}">
                     <x-button type="submit" icon="check">Terapkan Pembagian Beban</x-button>
                 </form>
+            @elseif ($emptyOfferingsCount > 0)
+                <p class="mt-3 text-sm text-ink">Terdapat {{ $emptyOfferingsCount }} penawaran kelas yang belum memiliki dosen pengampu, namun belum dapat diisi otomatis. Pastikan daftar mata kuliah diampu, status terverifikasi, serta target &amp; maksimum SKS dosen sudah terisi di Data Dosen.</p>
             @else
                 <p class="mt-3 text-sm text-ink">Belum ditemukan pemindahan maupun perampingan yang memperbaiki pembagian dengan kelayakan, batas SKS, dan kunci saat ini. Periksa daftar mata kuliah serta target dosen di Data Dosen.</p>
             @endif
@@ -63,6 +75,31 @@
                     @endforeach
                 </ul>
                 <x-button variant="ghost" :href="route('admin.lecturers.index')">Buka Data Dosen</x-button>
+            </x-card>
+        @endif
+
+        @if ($assignCount > 0)
+            <x-card>
+                <h2 class="mb-3 font-semibold text-ink">Usulan penugasan awal (kelas belum memiliki dosen)</h2>
+                <x-table-scroll>
+                    <table class="w-full text-left text-sm">
+                        <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
+                            <tr><th scope="col" class="px-3 py-2">Mata kuliah dan kelas</th><th scope="col" class="px-3 py-2">Peran</th><th scope="col" class="px-3 py-2">SKS</th><th scope="col" class="px-3 py-2">Dosen diusulkan</th></tr>
+                        </thead>
+                        <tbody class="divide-y divide-border">
+                            @foreach ($plan['assigns'] as $assign)
+                                <tr>
+                                    <td class="px-3 py-3">{{ $assign['label'] }}</td>
+                                    <td class="px-3 py-3">
+                                        <x-status-badge :variant="$assign['role_value'] === 'lead' ? 'primary' : 'neutral'">{{ $assign['role'] }}</x-status-badge>
+                                    </td>
+                                    <td class="px-3 py-3">{{ $assign['sks'] }}</td>
+                                    <td class="px-3 py-3 font-semibold text-primary">{{ $assign['lecturer_name'] }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </x-table-scroll>
             </x-card>
         @endif
 
@@ -118,7 +155,7 @@
                         <tr><th scope="col" class="px-3 py-2">Dosen</th><th scope="col" class="px-3 py-2">Saat ini</th><th scope="col" class="px-3 py-2">Setelah diterapkan</th><th scope="col" class="px-3 py-2">Target</th><th scope="col" class="px-3 py-2">Maksimum</th><th scope="col" class="px-3 py-2">Status</th></tr>
                     </thead>
                     <tbody class="divide-y divide-border">
-                        @foreach (collect($plan['loads'])->sortBy('name') as $load)
+                        @forelse (collect($plan['loads'])->sortBy('name') as $load)
                             @php
                                 $overMaxAfter = $load['max'] !== null && $load['after'] > $load['max'];
                                 $changed = (float) $load['before'] !== (float) $load['after'];
@@ -142,7 +179,11 @@
                                     @endif
                                 </td>
                             </tr>
-                        @endforeach
+                        @empty
+                            <tr>
+                                <td colspan="6" class="px-3 py-6 text-center text-sm text-muted">Belum ada beban SKS dosen yang tercatat pada semester aktif ini.</td>
+                            </tr>
+                        @endforelse
                     </tbody>
                 </table>
             </x-table-scroll>

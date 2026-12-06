@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Academic\Period;
+use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -26,7 +28,16 @@ class StorePeriodRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'max:80'],
+            'name' => [
+                'required',
+                'string',
+                'max:80',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (Period::hasDuplicateName((string) $value)) {
+                        $fail("Semester dengan nama \"{$value}\" sudah ada. Gunakan nama lain atau aktifkan/edit semester yang tersimpan.");
+                    }
+                },
+            ],
             'start_date' => ['required', 'date'],
             'end_date' => ['required', 'date', 'after:start_date'],
             'uts_start' => ['nullable', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
@@ -34,6 +45,7 @@ class StorePeriodRequest extends FormRequest
             'uas_start' => ['nullable', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
             'uas_end' => ['nullable', 'date', 'after_or_equal:uas_start', 'before_or_equal:end_date'],
             'copy_time_slots' => ['sometimes', 'boolean'],
+            'copy_load_targets' => ['sometimes', 'boolean'],
             'auto_generate_offerings' => ['sometimes', 'boolean'],
             'activate_now' => ['sometimes', 'boolean'],
         ];

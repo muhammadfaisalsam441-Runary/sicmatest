@@ -6,6 +6,7 @@ use App\Enums\ScheduleVersionStatus;
 use App\Models\Academic\ClassGroup;
 use App\Models\Academic\Course;
 use App\Models\Lecturer\Lecturer;
+use App\Models\Lecturer\LecturerExpertise;
 use App\Models\Reservation\Reservation;
 use App\Models\Room\Room;
 use App\Models\Room\RoomBlock;
@@ -44,8 +45,9 @@ test('seeder memuat kelas, mata kuliah, dan dosen dari jadwal sumber', function 
         ->and(Course::query()->where('semester', 4)->count())->toBe(17)
         ->and(Course::query()->where('semester', 5)->count())->toBe(38)
         ->and(Course::query()->where('semester', 6)->count())->toBe(41)
-        ->and(Lecturer::query()->count())->toBe(107)
+        ->and(Lecturer::query()->count())->toBe(132)
         ->and(Lecturer::query()->where('name', 'like', 'Alifya NFH%')->count())->toBe(1)
+        ->and(LecturerExpertise::query()->where('field', LecturerExpertise::ADMIN_TEACHING)->distinct('course_id')->count('course_id'))->toBe(146)
         ->and($head->leadershipTerms()->value('position'))->toBe('Ketua Jurusan');
 });
 

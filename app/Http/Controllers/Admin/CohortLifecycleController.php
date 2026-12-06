@@ -50,20 +50,22 @@ class CohortLifecycleController extends Controller
             deactivateKetis: $deactivateKetis,
         );
 
+        $hasChanges = $result['archived_classes_count'] > 0 || $result['deactivated_ketis_count'] > 0;
+
         if ($request->wantsJson()) {
             return response()->json([
-                'message' => $result['archived_classes_count'] === 0
-                    ? "Tidak ada kelas pada Angkatan {$cohortYear} yang diarsipkan"
+                'message' => ! $hasChanges
+                    ? "Tidak ada kelas aktif pada Angkatan {$cohortYear} yang perlu diarsipkan"
                     : "Angkatan {$cohortYear} berhasil diluluskan & diarsipkan",
                 'result' => $result,
             ]);
         }
 
-        if ($result['archived_classes_count'] === 0) {
+        if (! $hasChanges) {
             return to_route('admin.academic.index', ['tab' => 'kelas'])->with('toast', [
                 'type' => 'warning',
-                'title' => "Tidak ada kelas pada Angkatan {$cohortYear} yang diarsipkan",
-                'message' => 'Tidak ditemukan kelas aktif atau terdaftar untuk angkatan tersebut.',
+                'title' => "Tidak ada kelas aktif pada Angkatan {$cohortYear} yang perlu diarsipkan",
+                'message' => 'Seluruh kelas pada angkatan tersebut sudah berstatus arsip dan tidak ada Keti aktif.',
             ]);
         }
 

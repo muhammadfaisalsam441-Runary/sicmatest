@@ -645,4 +645,114 @@ class OfferingAutomationTest extends TestCase
             'max_sks' => 12,
         ]);
     }
+
+    public function test_parse_term_from_strings_handles_single_year_and_reversed_formats(): void
+    {
+        expect(Period::parseTermFromStrings('Genap 2026'))->toBe(['term' => 'genap', 'year' => 2025])
+            ->and(Period::parseTermFromStrings('2026 Genap'))->toBe(['term' => 'genap', 'year' => 2025])
+            ->and(Period::parseTermFromStrings('Ganjil 2026'))->toBe(['term' => 'ganjil', 'year' => 2026])
+            ->and(Period::parseTermFromStrings('2025/2026 Genap'))->toBe(['term' => 'genap', 'year' => 2025])
+            ->and(Period::parseTermFromStrings('Genap 2025/2026'))->toBe(['term' => 'genap', 'year' => 2025])
+            ->and(Period::parseTermFromStrings('Ganjil 2026/2027'))->toBe(['term' => 'ganjil', 'year' => 2026]);
+
+        $genapSingleYear = Period::factory()->make([
+            'name' => 'Genap 2026',
+            'start_date' => '2026-02-02',
+            'end_date' => '2026-06-20',
+        ]);
+
+        expect($genapSingleYear->nextTermSuggestion()['name'])->toBe('Ganjil 2026/2027');
+    }
+
+    public function test_generate_from_curriculum_includes_non_numeric_curriculum_courses(): void
+    {
+        $period = Period::factory()->create([
+            'name' => 'Ganjil 2026/2027',
+            'start_date' => '2026-09-01',
+            'end_date' => '2027-01-15',
+            'is_active' => true,
+        ]);
+
+        $class = ClassGroup::factory()->create([
+            'name' => 'PTIK A 2026',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2026,
+            'is_active' => true,
+        ]);
+
+        $coursePrefixedYear = Course::factory()->create([
+            'code' => 'K25-001',
+            'name' => 'Pemrograman Berbasis Objek',
+            'curriculum' => 'K2025',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 1,
+            'track' => 'regular',
+        ]);
+        $courseTextOnly = Course::factory()->create([
+            'code' => 'MBKM-001',
+            'name' => 'Kewirausahaan Digital',
+            'curriculum' => 'MBKM',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 1,
+            'track' => 'regular',
+        ]);
+
+        $result = app(OfferingGeneratorService::class)->generateFromCurriculum($period);
+
+        expect($result['created'])->toBe(2);
+
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $period->id,
+            'course_id' => $coursePrefixedYear->id,
+            'class_group_id' => $class->id,
+        ]);
+        $this->assertDatabaseHas('course_offerings', [
+            'period_id' => $period->id,
+            'course_id' => $courseTextOnly->id,
+            'class_group_id' => $class->id,
+        ]);
+    }
+
+    public function test_opening_inactive_period_with_auto_offerings_redirects_to_semester_tab(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->admin()->create();
+
+        Period::factory()->create([
+            'name' => 'Ganjil 2026/2027',
+            'start_date' => '2026-09-01',
+            'end_date' => '2027-01-15',
+            'is_active' => true,
+        ]);
+
+        ClassGroup::factory()->create([
+            'name' => 'PTIK A 2026',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'cohort_year' => 2026,
+            'is_active' => true,
+        ]);
+        Course::factory()->create([
+            'code' => '25B09CKP03201',
+            'name' => 'Struktur Data',
+            'curriculum' => '2025',
+            'study_program' => 'Pendidikan Teknik Informatika dan Komputer',
+            'semester' => 2,
+            'track' => 'regular',
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.academic.periods.store'), [
+                'form' => 'period-new',
+                'name' => 'Genap 2026/2027',
+                'start_date' => '2027-02-01',
+                'end_date' => '2027-06-20',
+                'auto_generate_offerings' => '1',
+                'activate_now' => '0',
+            ])
+            ->assertRedirect(route('admin.academic.index', ['tab' => 'semester']));
+
+        $inactivePeriod = Period::query()->where('name', 'Genap 2026/2027')->firstOrFail();
+        expect($inactivePeriod->is_active)->toBeFalse()
+            ->and($inactivePeriod->courseOfferings()->count())->toBe(1);
+    }
 }

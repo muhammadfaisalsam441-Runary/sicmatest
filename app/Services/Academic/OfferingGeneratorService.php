@@ -428,12 +428,12 @@ class OfferingGeneratorService
 
         $counts = [];
         foreach ($rows as $row) {
-            if (ClassGroup::isRepeatClass((string) $row->class_name) || ! is_numeric($row->curriculum)) {
+            $cur = $this->extractCurriculumYear(is_string($row->curriculum) ? $row->curriculum : null);
+            if (ClassGroup::isRepeatClass((string) $row->class_name) || $cur === null) {
                 continue;
             }
             $prodi = ClassGroup::normalizedProgram($row->study_program) ?? 'Umum';
             $key = $prodi.'|'.$row->cohort_year;
-            $cur = (int) $row->curriculum;
             $counts[$key][$cur] = ($counts[$key][$cur] ?? 0) + 1;
         }
 
@@ -478,9 +478,8 @@ class OfferingGeneratorService
         }
 
         $numericCurricula = $filtered
-            ->pluck('curriculum')
-            ->filter(fn ($value): bool => $value !== null && is_numeric($value))
-            ->map(fn ($value): int => (int) $value)
+            ->map(fn (Course $course): ?int => $this->extractCurriculumYear($course->curriculum))
+            ->filter(fn (?int $value): bool => $value !== null)
             ->unique()
             ->sortDesc()
             ->values();
@@ -499,7 +498,7 @@ class OfferingGeneratorService
         }
 
         $versioned = $chosenCurriculum !== null
-            ? $filtered->filter(fn (Course $course): bool => $course->curriculum !== null && is_numeric($course->curriculum) && (int) $course->curriculum === $chosenCurriculum)->values()
+            ? $filtered->filter(fn (Course $course): bool => $this->extractCurriculumYear($course->curriculum) === $chosenCurriculum)->values()
             : collect();
 
         $versionedNames = $versioned
@@ -507,11 +506,36 @@ class OfferingGeneratorService
             ->all();
 
         $unversioned = $filtered
-            ->filter(fn (Course $course): bool => ($course->curriculum === null || trim((string) $course->curriculum) === '')
+            ->filter(fn (Course $course): bool => $this->extractCurriculumYear($course->curriculum) === null
                 && ! in_array(Str::lower(Str::squish($course->name)), $versionedNames, true))
             ->values();
 
         return $versioned->merge($unversioned)->values();
+    }
+
+    /**
+     * Ekstrak tahun kurikulum 4 digit dari string kurikulum (mis. "2025", "K2025", "Kurikulum 2021").
+     */
+    private function extractCurriculumYear(?string $curriculum): ?int
+    {
+        if ($curriculum === null) {
+            return null;
+        }
+
+        $trimmed = trim($curriculum);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (is_numeric($trimmed)) {
+            return (int) $trimmed;
+        }
+
+        if (preg_match('/(?:^|[^0-9])(19\d{2}|20\d{2}|21\d{2})(?:[^0-9]|$)/', $trimmed, $match) === 1) {
+            return (int) $match[1];
+        }
+
+        return null;
     }
 
     /**

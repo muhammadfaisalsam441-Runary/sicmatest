@@ -60,11 +60,11 @@ export function cohortArchiveModal(config = {}) {
         loading: false,
         error: null,
         preview: null,
-        reason: '',
-        deactivateKetis: true,
+        reason: config.initialReason || '',
+        deactivateKetis: config.initialDeactivateKetis !== undefined ? Boolean(config.initialDeactivateKetis) : true,
 
         async init() {
-            if (this.cohortYear) {
+            if (config.autoLoad && this.cohortYear) {
                 await this.fetchPreview();
             }
         },
@@ -101,16 +101,33 @@ export function cohortArchiveModal(config = {}) {
 }
 
 export function cohortGenerateModal(config = {}) {
+    const initialClasses = Array.isArray(config.initialClasses)
+        ? config.initialClasses.map((cls, idx) => ({
+            source_id: cls.source_id ?? `old-${idx}`,
+            source_name: cls.source_name ?? cls.target_name ?? cls.name ?? '',
+            target_name: cls.target_name ?? cls.name ?? '',
+            target_code: cls.target_code ?? '',
+            study_program: cls.study_program ?? '',
+            student_count: cls.student_count !== undefined && cls.student_count !== '' && cls.student_count !== null
+                ? Number(cls.student_count)
+                : '',
+            already_exists: Boolean(cls.already_exists),
+            selected: cls.selected !== undefined ? Boolean(cls.selected) : true,
+        }))
+        : [];
+
     return {
         sourceCohort: config.initialSource || '',
         targetCohort: config.initialTarget || (new Date().getFullYear() + 1),
-        copyStudentCount: true,
-        defaultStudentCount: 40,
+        copyStudentCount: config.initialCopyStudentCount !== undefined ? Boolean(config.initialCopyStudentCount) : true,
+        defaultStudentCount: config.initialDefaultStudentCount !== undefined && config.initialDefaultStudentCount !== ''
+            ? Number(config.initialDefaultStudentCount)
+            : 40,
         previewUrl: config.previewUrl || '',
         loading: false,
         error: null,
-        classes: [],
-        selectAll: true,
+        classes: initialClasses,
+        selectAll: initialClasses.length === 0 ? true : initialClasses.some((c) => !c.already_exists && c.selected),
 
         get selectedClasses() {
             return this.classes.filter((c) => c.selected && !c.already_exists);
@@ -135,7 +152,7 @@ export function cohortGenerateModal(config = {}) {
         },
 
         async init() {
-            if (this.sourceCohort && this.targetCohort) {
+            if (config.autoLoad && this.classes.length === 0 && this.sourceCohort && this.targetCohort) {
                 await this.fetchPreview();
             }
         },

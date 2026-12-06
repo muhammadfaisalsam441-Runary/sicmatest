@@ -1,10 +1,17 @@
 @php
     $offeringFormErrors = $errors->any() && in_array(old('form'), ['offering-new', 'offering-bulk'], true);
+    $offeringCopyErrors = $errors->any() && old('form') === 'offering-copy';
     $allCoursesForModal = $allCoursesList ?? collect();
     $activeClassesForModal = $activeClassesList ?? collect();
-    $offeringProgramsForModal = $activeClassesForModal->pluck('study_program')->filter()->unique()->sort()->values();
+    $offeringProgramsForModal = $activeClassesForModal->pluck('study_program')
+        ->filter()
+        ->map(fn (?string $program): string => \App\Models\Academic\ClassGroup::shortProgram($program))
+        ->unique()
+        ->sort()
+        ->values();
     $offeringCohortsForModal = $activeClassesForModal->pluck('cohort_year')->filter()->unique()->sortDesc()->values();
     $autoPreview = $autoOfferingPreview ?? null;
+    $autoPreviewWithoutElectives = $autoOfferingPreviewWithoutElectives ?? $autoPreview;
     $sourcePeriodsList = $sourcePeriods ?? collect();
     $oldCourseIds = array_map('intval', (array) old('course_ids', []));
     $oldClassIds = array_map('intval', (array) old('class_group_ids', []));
@@ -93,7 +100,7 @@
                         @foreach ($activeClassesForModal as $cls)
                             <label data-class-item
                                    data-class-id="{{ $cls->id }}"
-                                   x-show="matchesClass(@js($cls->study_program ?? ''), @js((string) ($cls->cohort_year ?? '')))"
+                                   x-show="matchesClass(@js(\App\Models\Academic\ClassGroup::shortProgram($cls->study_program)), @js((string) ($cls->cohort_year ?? '')))"
                                    class="flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-page cursor-pointer">
                                 <input type="checkbox" name="class_group_ids[]" value="{{ $cls->id }}" x-model.number="selectedClasses" class="size-3.5 accent-primary rounded">
                                 <span class="font-medium text-ink">{{ $cls->name }}</span>
@@ -150,8 +157,17 @@
     </div>
 </x-modal>
 
-<x-modal name="offering-auto-generate" title="Generate penawaran otomatis" width="max-w-[580px]">
-    <div x-data="{ mode: 'curriculum' }" class="flex flex-col gap-4">
+<x-modal name="offering-auto-generate" title="Generate penawaran otomatis" width="max-w-[580px]" :show="$offeringCopyErrors">
+    <div x-data="{
+            mode: @js($offeringCopyErrors ? 'copy' : 'curriculum'),
+            includeElectives: true,
+            previewWithElectives: @js($autoPreview),
+            previewWithoutElectives: @js($autoPreviewWithoutElectives),
+            get activePreview() {
+                return this.includeElectives ? this.previewWithElectives : this.previewWithoutElectives;
+            },
+        }"
+        class="flex flex-col gap-4">
         <div class="inline-flex rounded-control border border-border bg-page p-0.5 text-xs font-semibold">
             <button type="button"
                     x-on:click="mode = 'curriculum'"
@@ -170,31 +186,29 @@
         <form x-show="mode === 'curriculum'" method="POST" action="{{ route('admin.academic.offerings.generate') }}" class="flex flex-col gap-4">
             @csrf
             @if ($autoPreview !== null)
-                <div class="rounded-control border border-border bg-page p-3 text-xs flex flex-col gap-2">
+                <div class="rounded-control border border-border bg-page p-3 text-xs flex flex-col gap-2" x-show="activePreview">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <span class="font-semibold text-ink">Pratinjau {{ $autoPreview['term_label'] }}</span>
-                        <span class="text-muted">Target semester: {{ implode(', ', $autoPreview['target_semesters']) ?: '—' }}</span>
+                        <span class="font-semibold text-ink" x-text="'Pratinjau ' + (activePreview?.term_label ?? '')">Pratinjau {{ $autoPreview['term_label'] }}</span>
+                        <span class="text-muted" x-text="'Target semester: ' + ((activePreview?.target_semesters?.length ? activePreview.target_semesters.join(', ') : '—'))">Target semester: {{ implode(', ', $autoPreview['target_semesters']) ?: '—' }}</span>
                     </div>
                     <p class="text-muted">
-                        Ditemukan <strong class="text-ink">{{ $autoPreview['new_count'] }}</strong> penawaran baru untuk <strong class="text-ink">{{ $autoPreview['classes_covered'] }}</strong> kelas aktif
-                        ({{ $autoPreview['existing_count'] }} sudah tercatat sebelumnya).
+                        Ditemukan <strong class="text-ink" x-text="activePreview?.new_count ?? 0">{{ $autoPreview['new_count'] }}</strong> penawaran baru untuk <strong class="text-ink" x-text="activePreview?.classes_covered ?? 0">{{ $autoPreview['classes_covered'] }}</strong> kelas aktif
+                        (<span x-text="activePreview?.existing_count ?? 0">{{ $autoPreview['existing_count'] }}</span> sudah tercatat sebelumnya).
                     </p>
-                    @if ($autoPreview['by_semester'] !== [])
-                        <div class="max-h-40 overflow-y-auto divide-y divide-border rounded-control border border-border bg-surface">
-                            @foreach ($autoPreview['by_semester'] as $bucket)
-                                <div class="flex items-center justify-between gap-2 px-3 py-1.5">
-                                    <span class="font-medium text-ink">Smt {{ $bucket['semester'] }} · {{ $bucket['prodi'] }}</span>
-                                    <span class="text-muted">{{ $bucket['classes_count'] }} kelas × {{ $bucket['courses_count'] }} MK ({{ $bucket['new_count'] }} baru)</span>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
+                    <div x-show="activePreview && activePreview.by_semester && activePreview.by_semester.length > 0" class="max-h-40 overflow-y-auto divide-y divide-border rounded-control border border-border bg-surface">
+                        <template x-for="bucket in (activePreview?.by_semester || [])" :key="bucket.semester + '-' + bucket.prodi">
+                            <div class="flex items-center justify-between gap-2 px-3 py-1.5">
+                                <span class="font-medium text-ink" x-text="'Smt ' + bucket.semester + ' · ' + bucket.prodi"></span>
+                                <span class="text-muted" x-text="bucket.classes_count + ' kelas × ' + bucket.courses_count + ' MK (' + bucket.new_count + ' baru)'"></span>
+                            </div>
+                        </template>
+                    </div>
                 </div>
             @endif
 
             <label class="flex items-start gap-2.5 text-xs sm:text-sm cursor-pointer">
                 <input type="hidden" name="include_electives" value="0">
-                <input type="checkbox" name="include_electives" value="1" checked class="mt-0.5 size-4 accent-primary">
+                <input type="checkbox" name="include_electives" value="1" x-model="includeElectives" class="mt-0.5 size-4 accent-primary">
                 <span>
                     <strong class="block text-ink">Sertakan kelas Pilihan (Semester 5 & 6)</strong>
                     <span class="text-xs text-muted">Kelas bertipe Pilihan (mis. PTIK Pilihan A, TEKOM Pilihan A) ikut diisi paket MK pilihannya.</span>
@@ -203,12 +217,26 @@
 
             <div class="flex justify-end gap-3 border-t border-border pt-3">
                 <x-button type="button" variant="secondary" x-on:click="$dispatch('close-modal', 'offering-auto-generate')">Batal</x-button>
-                <x-button type="submit">Generate Otomatis ({{ $autoPreview['new_count'] ?? 0 }})</x-button>
+                <x-button type="submit">
+                    <span x-text="'Generate Otomatis (' + (activePreview?.new_count ?? 0) + ')'">Generate Otomatis ({{ $autoPreview['new_count'] ?? 0 }})</span>
+                </x-button>
             </div>
         </form>
 
         <form x-show="mode === 'copy'" x-cloak method="POST" action="{{ route('admin.academic.offerings.copy') }}" class="flex flex-col gap-4">
             @csrf
+            <input type="hidden" name="form" value="offering-copy">
+
+            @if ($offeringCopyErrors)
+                <x-alert variant="danger" title="Gagal menyalin penawaran">
+                    <ul class="list-disc pl-4 text-xs">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                </x-alert>
+            @endif
+
             @if ($sourcePeriodsList->isEmpty())
                 <p class="rounded-control border border-border bg-page p-3 text-xs text-muted">
                     Belum ada semester lain tersimpan di database untuk disalin. Gunakan tab <strong>Paket Kurikulum</strong> di sebelah kiri atau buka semester baru saat pergantian periode.
@@ -217,9 +245,10 @@
                     <x-button type="button" variant="secondary" x-on:click="$dispatch('close-modal', 'offering-auto-generate')">Tutup</x-button>
                 </div>
             @else
-                <x-field label="Semester sumber" name="source_period_id" for="copy-source-period" required>
+                <x-field label="Semester sumber" name="source_period_id" for="copy-source-period" :error-key="$offeringCopyErrors ? 'source_period_id' : '__ignore_copy_source'" required>
                     <x-select id="copy-source-period"
                               name="source_period_id"
+                              :error-key="$offeringCopyErrors ? 'source_period_id' : '__ignore_copy_source'"
                               :options="$sourcePeriodsList->mapWithKeys(fn ($p) => [$p->id => $p->name.' ('.$p->course_offerings_count.' penawaran)'])"
                               placeholder="Pilih semester sumber"
                               required />
@@ -227,7 +256,7 @@
 
                 <label class="flex items-start gap-2.5 text-xs sm:text-sm cursor-pointer">
                     <input type="hidden" name="shift_cohort" value="0">
-                    <input type="checkbox" name="shift_cohort" value="1" checked class="mt-0.5 size-4 accent-primary">
+                    <input type="checkbox" name="shift_cohort" value="1" @checked($offeringCopyErrors ? old('shift_cohort', true) : true) class="mt-0.5 size-4 accent-primary">
                     <span>
                         <strong class="block text-ink">Geser tahun angkatan kelas otomatis</strong>
                         <span class="text-xs text-muted">Cocok untuk menyalin Ganjil tahun lalu ke Ganjil tahun ini (mis. PTIK A 2026 &rarr; PTIK A 2027).</span>
@@ -236,7 +265,7 @@
 
                 <label class="flex items-start gap-2.5 text-xs sm:text-sm cursor-pointer">
                     <input type="hidden" name="copy_lecturers" value="0">
-                    <input type="checkbox" name="copy_lecturers" value="1" class="mt-0.5 size-4 accent-primary">
+                    <input type="checkbox" name="copy_lecturers" value="1" @checked($offeringCopyErrors ? old('copy_lecturers', false) : false) class="mt-0.5 size-4 accent-primary">
                     <span>
                         <strong class="block text-ink">Ikut salin tim pengajar awal (maks. 2 dosen)</strong>
                         <span class="text-xs text-muted">Menyalin pengampu &amp; mitra pertama agar Pembagian SKS lebih cepat dirapikan.</span>

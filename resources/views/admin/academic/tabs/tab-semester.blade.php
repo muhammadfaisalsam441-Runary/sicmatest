@@ -43,8 +43,9 @@
         }
     }
 
+    $exceptionAddErrors = $errors->any() && (! old('form') || old('form') === 'exception-add');
     $todayStr = now()->toDateString();
-    $initialCalendarDate = old('date');
+    $initialCalendarDate = $exceptionAddErrors ? old('date') : null;
     if (! $initialCalendarDate && $period && $period->start_date && $period->end_date) {
         $initialCalendarDate = ($todayStr >= $period->start_date->toDateString() && $todayStr <= $period->end_date->toDateString())
             ? $todayStr
@@ -52,20 +53,19 @@
     }
     $initialYear = $initialCalendarDate ? (int) substr($initialCalendarDate, 0, 4) : (int) now()->year;
     $initialMonth = $initialCalendarDate ? (int) substr($initialCalendarDate, 5, 2) : (int) now()->month;
+    $resolvedSelectedDate = $initialCalendarDate ?? $todayStr;
 @endphp
 
 <div class="flex flex-col gap-5 admin-page-stack"
      x-data="{
-         deleteExceptionModalOpen: false,
          deleteExceptionUrl: '',
          deleteExceptionLabel: '',
          confirmDeleteException(url, label) {
              this.deleteExceptionUrl = url;
              this.deleteExceptionLabel = label;
-             this.deleteExceptionModalOpen = true;
+             this.$dispatch('open-modal', 'exception-delete');
          },
-     }"
-     x-on:keydown.escape.window="deleteExceptionModalOpen = false">
+     }">
 
     @if ($period)
         @php
@@ -154,10 +154,13 @@
         <div class="grid grid-cols-1 xl:grid-cols-[1.25fr_0.95fr] gap-5"
              x-data="{
                  monthNames: ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'],
+                 initialYear: {{ $initialYear }},
+                 initialMonth: {{ $initialMonth }},
+                 initialSelectedDate: '{{ $resolvedSelectedDate }}',
                  viewYear: {{ $initialYear }},
                  viewMonth: {{ $initialMonth }},
-                 selectedDate: '{{ $initialCalendarDate ?? $todayStr }}',
-                 formDate: '{{ old('date', $initialCalendarDate ?? '') }}',
+                 selectedDate: '{{ $resolvedSelectedDate }}',
+                 formDate: '{{ $exceptionAddErrors ? old('date', $initialCalendarDate ?? '') : ($initialCalendarDate ?? '') }}',
                  todayStr: '{{ $todayStr }}',
                  periodStart: '{{ $period->start_date?->toDateString() ?? '' }}',
                  periodEnd: '{{ $period->end_date?->toDateString() ?? '' }}',
@@ -165,6 +168,7 @@
                  utsEnd: '{{ $period->uts_end?->toDateString() ?? '' }}',
                  uasStart: '{{ $period->uas_start?->toDateString() ?? '' }}',
                  uasEnd: '{{ $period->uas_end?->toDateString() ?? '' }}',
+                 semesterMonths: {{ Js::from($calendarMonths) }},
                  exceptions: {{ Js::from($calendarExceptionsJson) }},
 
                  pad(n) {
@@ -175,6 +179,16 @@
                  },
                  get currentMonthKey() {
                      return this.viewYear + '-' + this.pad(this.viewMonth);
+                 },
+                 get calendarMonthOptions() {
+                     const current = this.currentMonthKey;
+                     if (this.semesterMonths.some((cm) => cm.value === current)) {
+                         return this.semesterMonths;
+                     }
+                     return [
+                         { value: current, label: (this.monthNames[this.viewMonth - 1] || '') + ' ' + this.viewYear + ' (di luar semester)' },
+                         ...this.semesterMonths,
+                     ];
                  },
                  jumpMonth(val) {
                      if (!val || !val.includes('-')) return;
@@ -283,7 +297,8 @@
                      }
                      return 'border-border bg-surface text-ink hover:border-primary/40 hover:bg-primary-soft/30';
                  },
-             }">
+             }"
+             :data-editing="(viewYear !== initialYear || viewMonth !== initialMonth || selectedDate !== initialSelectedDate) ? 'true' : null">
 
             {{-- KIRI: KALENDER VISUAL BULANAN --}}
             <x-card padding="p-4 sm:p-5" class="flex flex-col gap-4">
@@ -299,9 +314,9 @@
 
                         @if ($calendarMonths !== [])
                             <select :value="currentMonthKey" x-on:change="jumpMonth($event.target.value)" aria-label="Pilih bulan kalender" class="h-8 rounded-control border border-border bg-surface px-2.5 text-xs font-semibold text-ink focus:border-primary focus:outline-none">
-                                @foreach ($calendarMonths as $cm)
-                                    <option value="{{ $cm['value'] }}">{{ $cm['label'] }}</option>
-                                @endforeach
+                                <template x-for="cm in calendarMonthOptions" :key="cm.value">
+                                    <option :value="cm.value" :selected="cm.value === currentMonthKey" x-text="cm.label"></option>
+                                </template>
                             </select>
                         @else
                             <span class="px-2 text-sm font-bold text-ink" x-text="monthNames[viewMonth - 1] + ' ' + viewYear"></span>
@@ -416,21 +431,22 @@
 
                 <form method="POST" action="{{ route('admin.academic.exceptions.store', $period) }}" class="flex flex-col gap-3 rounded-xl border border-border bg-page/60 p-3.5">
                     @csrf
+                    <input type="hidden" name="form" value="exception-add">
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <x-field label="Tanggal" name="date" for="exception-add-date" required>
+                        <x-field label="Tanggal" name="date" for="exception-add-date" :error-key="$exceptionAddErrors ? 'date' : '__ignore_exception_add_date'" required>
                             <input type="date" id="exception-add-date" name="date" x-model="formDate" required
-                                   class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
+                                   class="w-full rounded-control border {{ $exceptionAddErrors && $errors->has('date') ? 'border-danger' : 'border-border' }} bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                         </x-field>
-                        <x-field label="Sampai (opsional)" name="until" for="exception-add-until">
-                            <x-input type="date" id="exception-add-until" name="until" :value="old('until')" />
+                        <x-field label="Sampai (opsional)" name="until" for="exception-add-until" :error-key="$exceptionAddErrors ? 'until' : '__ignore_exception_add_until'">
+                            <x-input type="date" id="exception-add-until" name="until" :error-key="$exceptionAddErrors ? 'until' : '__ignore_exception_add_until'" :value="$exceptionAddErrors ? old('until') : null" />
                         </x-field>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <x-field label="Jenis" name="type" for="exception-add-type">
-                            <x-select id="exception-add-type" name="type" :options="['holiday' => 'Hari libur', 'no_class' => 'Tidak ada perkuliahan']" :value="old('type', 'holiday')" />
+                        <x-field label="Jenis" name="type" for="exception-add-type" :error-key="$exceptionAddErrors ? 'type' : '__ignore_exception_add_type'">
+                            <x-select id="exception-add-type" name="type" :error-key="$exceptionAddErrors ? 'type' : '__ignore_exception_add_type'" :options="['holiday' => 'Hari libur', 'no_class' => 'Tidak ada perkuliahan']" :value="$exceptionAddErrors ? old('type', 'holiday') : 'holiday'" />
                         </x-field>
-                        <x-field label="Keterangan" name="note" for="exception-add-note">
-                            <x-input id="exception-add-note" name="note" :value="old('note')" placeholder="Contoh: Dies Natalis" />
+                        <x-field label="Keterangan" name="note" for="exception-add-note" :error-key="$exceptionAddErrors ? 'note' : '__ignore_exception_add_note'">
+                            <x-input id="exception-add-note" name="note" :error-key="$exceptionAddErrors ? 'note' : '__ignore_exception_add_note'" :value="$exceptionAddErrors ? old('note') : null" placeholder="Contoh: Dies Natalis" />
                         </x-field>
                     </div>
                     <div class="flex justify-end">
@@ -610,6 +626,8 @@
                                         </button>
 
                                         <a href="{{ route('admin.academic.calendar.export', ['period_id' => $listedPeriod->id]) }}"
+                                           data-native
+                                           download
                                            class="inline-flex items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-ink hover:bg-page transition"
                                            title="Ekspor kalender {{ $listedPeriod->name }} ke Excel">
                                             <i data-lucide="download" class="size-3.5" aria-hidden="true"></i>
@@ -642,28 +660,15 @@
     @endif
 
     {{-- MODAL KONFIRMASI HAPUS HARI LIBUR --}}
-    <div x-show="deleteExceptionModalOpen"
-         x-cloak
-         role="dialog"
-         aria-modal="true"
-         aria-labelledby="delete-exception-modal-title"
-         class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
-        <div x-on:click.outside="deleteExceptionModalOpen = false" class="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-white p-6 shadow-2xl">
-            <div class="mb-3 flex items-center justify-between">
-                <h3 id="delete-exception-modal-title" class="text-base font-bold text-ink">Hapus hari libur?</h3>
-                <button type="button" x-on:click="deleteExceptionModalOpen = false" aria-label="Tutup dialog" class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition hover:bg-slate-100 hover:text-ink">
-                    <i data-lucide="x" class="size-4" aria-hidden="true"></i>
-                </button>
-            </div>
-            <p class="mb-5 text-sm text-muted">
-                Pengecualian tanggal <strong class="text-ink" x-text="deleteExceptionLabel"></strong> akan dihapus dari kalender akademik.
-            </p>
-            <form method="POST" :action="deleteExceptionUrl" class="flex flex-wrap items-center justify-end gap-2">
-                @csrf
-                @method('DELETE')
-                <x-button type="button" variant="ghost" x-on:click="deleteExceptionModalOpen = false">Batal</x-button>
-                <x-button type="submit" variant="danger" icon="trash-2">Hapus</x-button>
-            </form>
-        </div>
-    </div>
+    <x-modal name="exception-delete" title="Hapus hari libur?" width="max-w-md">
+        <p class="mb-5 text-sm text-muted">
+            Pengecualian tanggal <strong class="text-ink" x-text="deleteExceptionLabel"></strong> akan dihapus dari kalender akademik.
+        </p>
+        <form method="POST" :action="deleteExceptionUrl" class="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+            @csrf
+            @method('DELETE')
+            <x-button type="button" variant="ghost" x-on:click="$dispatch('close-modal', 'exception-delete')">Batal</x-button>
+            <x-button type="submit" variant="danger" icon="trash-2">Hapus</x-button>
+        </form>
+    </x-modal>
 </div>

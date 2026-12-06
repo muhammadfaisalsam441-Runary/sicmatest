@@ -27,6 +27,11 @@ class ClassGroup extends Model
     use HasFactory, SoftDeletes;
 
     /**
+     * Panjang maksimum kolom `class_groups.code` di database.
+     */
+    public const int MAX_CODE_LENGTH = 40;
+
+    /**
      * Deteksi apakah nama kelas merupakan kelas mengulang (mis. "ULANG", "PTIK U 21", "TEKOM U 2022").
      */
     public static function isRepeatClass(?string $name): bool
@@ -43,32 +48,69 @@ class ClassGroup extends Model
     }
 
     /**
-     * Format kode kelas unik tanpa menggandakan tahun angkatan jika sudah ada di nama kelas.
+     * Bentuk kode dasar kelas dengan batas panjang tertentu tanpa menggandakan tahun angkatan.
+     */
+    public static function baseCode(string $name, ?int $cohortYear = null, int $maxLength = self::MAX_CODE_LENGTH): string
+    {
+        $limit = max(1, min(self::MAX_CODE_LENGTH, $maxLength));
+        $cleanName = Str::squish($name);
+        $hasTrailingYear = $cohortYear !== null && preg_match('/\b'.preg_quote((string) $cohortYear, '/').'\b$/', $cleanName) === 1;
+
+        if ($cohortYear !== null && ! $hasTrailingYear) {
+            $yearSuffix = '-'.$cohortYear;
+            $nameSlug = Str::upper(Str::slug($cleanName));
+            $maxNameLength = $limit - strlen($yearSuffix);
+
+            if ($maxNameLength >= 1) {
+                $trimmedName = rtrim(substr($nameSlug, 0, $maxNameLength), '-');
+                $base = ($trimmedName !== '' ? $trimmedName : substr('KELAS', 0, $maxNameLength)).$yearSuffix;
+            } else {
+                $base = substr($nameSlug !== '' ? $nameSlug : 'KELAS', 0, $limit);
+            }
+        } else {
+            $base = Str::upper(Str::slug($cleanName));
+            if ($base === '') {
+                $base = 'KELAS'.($cohortYear !== null ? '-'.$cohortYear : '');
+            }
+
+            if (strlen($base) > $limit) {
+                if ($cohortYear !== null && str_ends_with($base, '-'.$cohortYear)) {
+                    $yearSuffix = '-'.$cohortYear;
+                    $maxPrefix = $limit - strlen($yearSuffix);
+
+                    if ($maxPrefix >= 1) {
+                        $prefix = substr($base, 0, -strlen($yearSuffix));
+                        $trimmedPrefix = rtrim(substr($prefix, 0, $maxPrefix), '-');
+                        $base = ($trimmedPrefix !== '' ? $trimmedPrefix : substr('KELAS', 0, $maxPrefix)).$yearSuffix;
+                    } else {
+                        $base = rtrim(substr($base, 0, $limit), '-');
+                    }
+                } else {
+                    $base = rtrim(substr($base, 0, $limit), '-');
+                }
+            }
+        }
+
+        $result = rtrim(substr($base, 0, $limit), '-');
+
+        return $result !== '' ? $result : substr('KELAS', 0, $limit);
+    }
+
+    /**
+     * Format kode kelas unik (maks. 40 karakter) tanpa menggandakan tahun angkatan jika sudah ada di nama kelas.
      */
     public static function formatCode(string $name, ?int $cohortYear = null, ?int $ignoreId = null): string
     {
-        $cleanName = Str::squish($name);
-        $source = $cleanName;
-
-        if ($cohortYear !== null && ! preg_match('/\b'.preg_quote((string) $cohortYear, '/').'\b$/', $cleanName)) {
-            $source = trim($cleanName.' '.$cohortYear);
-        }
-
-        $baseCode = Str::upper(Str::slug($source));
-        if ($baseCode === '') {
-            $baseCode = 'KELAS'.($cohortYear ? '-'.$cohortYear : '');
-        }
-
-        $code = $baseCode;
+        $code = static::baseCode($name, $cohortYear, self::MAX_CODE_LENGTH);
         $suffix = 2;
 
         while (static::withTrashed()
             ->where('code', $code)
             ->when($ignoreId !== null, fn ($query) => $query->where('id', '!=', $ignoreId))
             ->exists()) {
-            $code = $ignoreId !== null && $suffix === 2
-                ? $baseCode.'-'.$ignoreId
-                : $baseCode.'-'.$suffix;
+            $tag = '-'.($ignoreId !== null && $suffix === 2 ? $ignoreId : $suffix);
+            $baseForTag = static::baseCode($name, $cohortYear, max(1, self::MAX_CODE_LENGTH - strlen($tag)));
+            $code = $baseForTag.$tag;
             $suffix++;
         }
 

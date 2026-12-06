@@ -20,7 +20,7 @@
                     filterTrack: '',
                     classNamesById: @js($offeringClasses->pluck('name', 'id')),
                     selectedIds: [],
-                    visibleIds: @js($offerings->pluck('id')->map(fn ($id) => (int) $id)->values()->all()),
+                    visibleIds: @js($offerings->filter(fn ($o) => $o->scheduleSessions->isEmpty())->pluck('id')->map(fn ($id) => (int) $id)->values()->all()),
                     visibleCount: {{ $offerings->count() }},
                     deleteModalOpen: false,
                     offeringToDelete: { id: null, name: '', deleteUrl: '' },
@@ -73,7 +73,7 @@
                                 if (this.matches(r)) {
                                     count++;
                                     const cb = r.querySelector('input[type=\'checkbox\'][data-offering-id]');
-                                    if (cb && cb.dataset.offeringId) {
+                                    if (cb && !cb.disabled && cb.dataset.offeringId) {
                                         ids.push(parseInt(cb.dataset.offeringId, 10));
                                     }
                                 }
@@ -130,9 +130,9 @@
                         this.deleteModalOpen = true;
                     }
                 }"
-                :data-editing="(deleteModalOpen || batchDeleteModalOpen || selectedIds.length > 0) ? 'true' : null"
-                @sicma:navigated.document="if (! $event.detail?.failed) { deleteModalOpen = false; batchDeleteModalOpen = false }"
-                @keydown.escape.window="deleteModalOpen = false; batchDeleteModalOpen = false"
+                :data-editing="(deleteModalOpen || batchDeleteModalOpen || selectedIds.length > 0 || hasActiveFilters()) ? 'true' : null"
+                x-on:sicma:navigated.document="if (! $event.detail?.failed) { deleteModalOpen = false; batchDeleteModalOpen = false }"
+                x-on:keydown.escape.window="deleteModalOpen = false; batchDeleteModalOpen = false"
                 x-init="
                     $watch('search', () => updateVisibleCount());
                     $watch('filterProdi', () => updateVisibleCount());
@@ -146,7 +146,7 @@
                 "
                 class="flex flex-col gap-4 admin-page-stack">
 
-                    @if ($errors->any() && ! in_array(old('form'), ['offering-new', 'offering-bulk'], true))
+                    @if ($errors->any() && ! in_array(old('form'), ['offering-new', 'offering-bulk', 'offering-copy', 'offering-delete', 'offering-batch-delete'], true))
                         <x-alert variant="danger">{{ $errors->first() }}</x-alert>
                     @endif
 
@@ -272,7 +272,7 @@
                                 <select id="offering-prodi-filter" x-model="filterProdi" aria-label="Filter Program Studi" class="w-full rounded-control border border-border bg-surface px-3 py-1.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                                     <option value="">Semua Prodi</option>
                                     @foreach ($offeringPrograms as $prog)
-                                        <option value="{{ $prog }}">{{ \App\Models\Academic\ClassGroup::shortProgram($prog) }}</option>
+                                        <option value="{{ $prog }}">{{ $prog }}</option>
                                     @endforeach
                                 </select>
 
@@ -356,7 +356,7 @@
                                             $isScheduled = $offering->scheduleSessions->isNotEmpty();
                                         @endphp
                                         <tr data-search="{{ $offeringSearchText }}"
-                                            data-prodi="{{ $offering->classGroup->study_program ?? '' }}"
+                                            data-prodi="{{ $shortProdi }}"
                                             data-cohort="{{ $offering->classGroup->cohort_year ?? '' }}"
                                             data-status="{{ $isAssigned ? 'assigned' : 'unassigned' }}"
                                             data-scheduled="{{ $isScheduled ? 'scheduled' : 'unscheduled' }}"
@@ -371,10 +371,11 @@
                                             <td class="px-4 py-3 text-center">
                                                 <input type="checkbox"
                                                        value="{{ $offering->id }}"
-                                                       x-model.number="selectedIds"
-                                                       data-offering-id="{{ $offering->id }}"
+                                                       @if (! $isScheduled) x-model.number="selectedIds" data-offering-id="{{ $offering->id }}" @endif
+                                                       @disabled($isScheduled)
+                                                       title="{{ $isScheduled ? 'Sudah terjadwal di draf dan dilindungi dari penghapusan massal' : 'Pilih penawaran ini' }}"
                                                        aria-label="Pilih penawaran {{ $offering->course->name }} untuk {{ $offering->classGroup->name }}"
-                                                       class="size-4 rounded border-border text-primary focus:ring-primary cursor-pointer">
+                                                       class="size-4 rounded border-border text-primary focus:ring-primary {{ $isScheduled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer' }}">
                                             </td>
 
                                             {{-- Kelas Rombel --}}

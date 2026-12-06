@@ -34,10 +34,21 @@ class ClassGroupRequest extends FormRequest
             ? Str::upper(Str::slug($rawCode))
             : ClassGroup::formatCode((string) $this->input('name', ''), $cohortYear, $classGroup?->id);
 
-        $this->merge([
+        $merged = [
             'code' => $code,
             'is_active' => $this->boolean('is_active', true),
-        ]);
+        ];
+
+        if ($this->has('study_program')) {
+            $normalizedProgram = ClassGroup::normalizedProgram(
+                is_string($this->input('study_program')) ? $this->input('study_program') : null,
+            );
+            if ($normalizedProgram !== null) {
+                $merged['study_program'] = $normalizedProgram;
+            }
+        }
+
+        $this->merge($merged);
     }
 
     /**

@@ -52,13 +52,25 @@ class CohortLifecycleService
 
         $activeKetis = $activeReps
             ->filter(fn (ClassRepresentative $rep): bool => $rep->user !== null)
-            ->map(fn (ClassRepresentative $rep): array => [
-                'id' => (int) $rep->user->id,
-                'name' => (string) $rep->user->name,
-                'nim' => $rep->user->nim,
-                'email' => (string) $rep->user->email,
-                'class_name' => (string) ($rep->classGroup?->name ?? ''),
-            ])
+            ->groupBy(fn (ClassRepresentative $rep): int => (int) $rep->user->id)
+            ->map(function (Collection $reps): array {
+                /** @var ClassRepresentative $first */
+                $first = $reps->first();
+                $classNames = $reps
+                    ->map(fn (ClassRepresentative $rep): string => trim((string) ($rep->classGroup?->name ?? '')))
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->implode(', ');
+
+                return [
+                    'id' => (int) $first->user->id,
+                    'name' => (string) $first->user->name,
+                    'nim' => $first->user->nim,
+                    'email' => (string) $first->user->email,
+                    'class_name' => $classNames,
+                ];
+            })
             ->values();
 
         $activePeriod = Period::query()->active()->first();
@@ -116,13 +128,6 @@ class CohortLifecycleService
 
             $classIds = $classGroups->pluck('id')->all();
             $archivedClassesCount = $classGroups->where('is_active', true)->count();
-            if ($archivedClassesCount === 0) {
-                $archivedClassesCount = $classGroups->count();
-            }
-
-            ClassGroup::query()
-                ->whereIn('id', $classIds)
-                ->update(['is_active' => false]);
 
             $activeReps = ClassRepresentative::query()
                 ->whereIn('class_group_id', $classIds)
@@ -130,6 +135,21 @@ class CohortLifecycleService
                 ->with('user')
                 ->lockForUpdate()
                 ->get();
+
+            if ($archivedClassesCount === 0 && $activeReps->isEmpty()) {
+                return [
+                    'cohort_year' => $cohortYear,
+                    'archived_classes_count' => 0,
+                    'deactivated_ketis_count' => 0,
+                ];
+            }
+
+            if ($archivedClassesCount > 0) {
+                ClassGroup::query()
+                    ->whereIn('id', $classIds)
+                    ->where('is_active', true)
+                    ->update(['is_active' => false]);
+            }
 
             $deactivatedKetisCount = 0;
             $deactivationReason = filled($reason) ? (string) $reason : "Kelulusan Angkatan {$cohortYear}";
@@ -147,10 +167,12 @@ class CohortLifecycleService
             }
 
             // Ensure all active reps for these classes are deactivated as of yesterday
-            ClassRepresentative::query()
-                ->whereIn('id', $activeReps->pluck('id'))
-                ->where(fn ($q) => $q->whereNull('valid_to')->orWhereDate('valid_to', '>=', now()->toDateString()))
-                ->update(['valid_to' => now()->subDay()->toDateString()]);
+            if ($activeReps->isNotEmpty()) {
+                ClassRepresentative::query()
+                    ->whereIn('id', $activeReps->pluck('id'))
+                    ->where(fn ($q) => $q->whereNull('valid_to')->orWhereDate('valid_to', '>=', now()->toDateString()))
+                    ->update(['valid_to' => now()->subDay()->toDateString()]);
+            }
 
             $firstClass = $classGroups->first();
             if ($firstClass !== null) {
@@ -221,15 +243,7 @@ class CohortLifecycleService
                 $targetName = trim($sourceName.' '.$targetCohortYear);
             }
 
-            $cleanName = Str::squish($targetName);
-            $sourceForCode = $cleanName;
-            if (! preg_match('/\b'.preg_quote((string) $targetCohortYear, '/').'\b$/', $cleanName)) {
-                $sourceForCode = trim($cleanName.' '.$targetCohortYear);
-            }
-            $baseCode = Str::upper(Str::slug($sourceForCode));
-            if ($baseCode === '') {
-                $baseCode = 'KELAS-'.$targetCohortYear;
-            }
+            $baseCode = ClassGroup::baseCode($targetName, $targetCohortYear);
 
             $alreadyExists = isset($existingTargetClasses[Str::upper(Str::squish($targetName))])
                 || isset($existingCodesSet[$baseCode]);
@@ -282,7 +296,7 @@ class CohortLifecycleService
             if ($customClasses !== null) {
                 foreach ($customClasses as $item) {
                     $name = trim((string) ($item['name'] ?? ''));
-                    $studyProgram = trim((string) ($item['study_program'] ?? ''));
+                    $studyProgram = ClassGroup::normalizedProgram(isset($item['study_program']) ? (string) $item['study_program'] : null) ?? '';
                     $studentCount = isset($item['student_count']) && is_numeric($item['student_count'])
                         ? (int) $item['student_count']
                         : null;

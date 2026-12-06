@@ -193,11 +193,24 @@ class Period extends Model
      */
     public static function parseTermFromStrings(string $name, ?string $startDate = null): ?array
     {
-        if (preg_match('/(ganjil|genap).*?(\d{4})/i', $name, $match) === 1) {
-            return [
-                'term' => strtolower($match[1]) === 'ganjil' ? 'ganjil' : 'genap',
-                'year' => (int) $match[2],
-            ];
+        if (preg_match('/\b(ganjil|genap)\b/i', $name, $termMatch) === 1) {
+            $term = strtolower($termMatch[1]) === 'ganjil' ? 'ganjil' : 'genap';
+
+            if (preg_match('/\b(\d{4})\s*[\/\-]\s*(\d{2,4})\b/', $name, $rangeMatch) === 1) {
+                return [
+                    'term' => $term,
+                    'year' => (int) $rangeMatch[1],
+                ];
+            }
+
+            if (preg_match('/\b(\d{4})\b/', $name, $singleYearMatch) === 1) {
+                $year = (int) $singleYearMatch[1];
+
+                return [
+                    'term' => $term,
+                    'year' => $term === 'genap' ? $year - 1 : $year,
+                ];
+            }
         }
 
         if ($startDate !== null && preg_match('/^(\d{4})-(\d{2})-/', $startDate, $dateMatch) === 1) {

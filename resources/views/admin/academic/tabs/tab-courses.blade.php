@@ -16,7 +16,6 @@
             @endphp
 
             <div class="flex flex-col gap-4 admin-page-stack"
-                 @keydown.escape.window="deleteCourseModalOpen = false"
                  x-data="{
                      search: '',
                      statusFilter: 'semua',
@@ -24,13 +23,12 @@
                      semesterFilter: '',
                      prodiFilter: '',
                      trackFilter: '',
-                     deleteCourseModalOpen: false,
                      deleteCourseUrl: '',
                      deleteCourseName: '',
                      confirmDeleteCourse(url, name) {
                          this.deleteCourseUrl = url;
                          this.deleteCourseName = name;
-                         this.deleteCourseModalOpen = true;
+                         this.$dispatch('open-modal', 'course-delete');
                      },
                      courseList: [
                          @foreach ($courses as $c)
@@ -70,7 +68,8 @@
                          this.prodiFilter = '';
                          this.trackFilter = '';
                      }
-                 }">
+                 }"
+                 :data-editing="hasActiveFilters ? 'true' : null">
 
                 {{-- Card Konten & Toolbar Filter --}}
                 <x-card padding="p-4" class="admin-table-card flex flex-col gap-3">
@@ -258,7 +257,7 @@
                                                             'name' => $course->name,
                                                             'sks' => $course->sks,
                                                             'curriculum' => $course->curriculum,
-                                                            'study_program' => $course->study_program,
+                                                            'study_program' => \App\Models\Academic\ClassGroup::normalizedProgram($course->study_program),
                                                             'semester' => $course->semester,
                                                             'track' => $course->track ?? 'regular',
                                                         ]))">
@@ -315,24 +314,15 @@
                 </x-card>
 
                 {{-- MODAL KONFIRMASI HAPUS MATA KULIAH --}}
-                <div x-show="deleteCourseModalOpen" x-cloak role="dialog" aria-modal="true" aria-labelledby="delete-course-modal-title" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-                    <div class="absolute inset-0 bg-ink/80 backdrop-blur-sm" @click="deleteCourseModalOpen = false"></div>
-                    <div class="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl">
-                        <div class="flex items-start justify-between border-b border-border pb-3">
-                            <h3 id="delete-course-modal-title" class="text-base font-bold text-ink">Hapus mata kuliah?</h3>
-                            <button type="button" @click="deleteCourseModalOpen = false" aria-label="Tutup dialog" class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition hover:bg-slate-100 hover:text-ink">
-                                <i data-lucide="x" class="size-4" aria-hidden="true"></i>
-                            </button>
-                        </div>
-                        <p class="mt-3 text-sm text-muted">
-                            Mata kuliah <strong class="text-ink" x-text="deleteCourseName"></strong> akan dihapus permanen dan tindakan ini tidak dapat dibatalkan.
-                        </p>
-                        <form method="POST" :action="deleteCourseUrl" class="mt-5 flex flex-wrap items-center justify-end gap-2">
-                            @csrf
-                            @method('DELETE')
-                            <x-button type="button" variant="ghost" @click="deleteCourseModalOpen = false">Batal</x-button>
-                            <x-button type="submit" variant="danger" icon="trash-2">Hapus Mata Kuliah</x-button>
-                        </form>
-                    </div>
-                </div>
+                <x-modal name="course-delete" title="Hapus mata kuliah?" width="max-w-md">
+                    <p class="text-sm text-muted">
+                        Mata kuliah <strong class="text-ink" x-text="deleteCourseName"></strong> akan dihapus dari daftar aktif. Jika suatu saat diperlukan kembali, Anda dapat membuatnya ulang dengan kode MK yang sama.
+                    </p>
+                    <form method="POST" :action="deleteCourseUrl" class="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+                        @csrf
+                        @method('DELETE')
+                        <x-button type="button" variant="ghost" x-on:click="$dispatch('close-modal', 'course-delete')">Batal</x-button>
+                        <x-button type="submit" variant="danger" icon="trash-2">Hapus Mata Kuliah</x-button>
+                    </form>
+                </x-modal>
             </div>

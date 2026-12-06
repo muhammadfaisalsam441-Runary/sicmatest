@@ -440,3 +440,62 @@ test('halaman tab kelas menampilkan tombol aksi dan modal siklus angkatan', func
         ->assertSee('modal-graduate-cohort')
         ->assertSee('modal-generate-cohort');
 });
+
+test('preview pengarsipan mendeduplikasi keti multi-kelas dan meluluskan ulang angkatan arsip tidak memberi toast sukses palsu', function () {
+    $classA = ClassGroup::factory()->create([
+        'name' => 'Tekom A 2021',
+        'code' => 'TEKOM-A-2021',
+        'cohort_year' => 2021,
+        'is_active' => true,
+    ]);
+    $classB = ClassGroup::factory()->create([
+        'name' => 'Tekom B 2021',
+        'code' => 'TEKOM-B-2021',
+        'cohort_year' => 2021,
+        'is_active' => true,
+    ]);
+
+    $ketiUser = User::factory()->create(['name' => 'Keti Rangkap 2021', 'is_active' => true]);
+    ClassRepresentative::factory()->create([
+        'user_id' => $ketiUser->id,
+        'class_group_id' => $classA->id,
+        'valid_from' => '2026-01-01',
+        'valid_to' => null,
+    ]);
+    ClassRepresentative::factory()->create([
+        'user_id' => $ketiUser->id,
+        'class_group_id' => $classB->id,
+        'valid_from' => '2026-01-01',
+        'valid_to' => null,
+    ]);
+
+    $preview = $this->actingAs($this->admin)
+        ->getJson(route('admin.academic.cohorts.preview-archive', ['cohort_year' => 2021]))
+        ->assertOk()
+        ->json();
+
+    expect($preview['active_ketis_count'])->toBe(1)
+        ->and($preview['active_ketis'])->toHaveCount(1)
+        ->and($preview['active_ketis'][0]['class_name'])->toContain('Tekom A 2021')
+        ->and($preview['active_ketis'][0]['class_name'])->toContain('Tekom B 2021');
+
+    // Luluskan pertama kali -> sukses.
+    $this->actingAs($this->admin)
+        ->post(route('admin.academic.cohorts.graduate'), [
+            'form' => 'graduate-cohort',
+            'cohort_year' => 2021,
+            'deactivate_ketis' => '1',
+        ])
+        ->assertRedirect(route('admin.academic.index', ['tab' => 'kelas']))
+        ->assertSessionHas('toast', fn (array $toast): bool => $toast['type'] === 'success');
+
+    // Luluskan ulang saat sudah arsip -> warning, bukan toast sukses palsu.
+    $this->actingAs($this->admin)
+        ->post(route('admin.academic.cohorts.graduate'), [
+            'form' => 'graduate-cohort',
+            'cohort_year' => 2021,
+            'deactivate_ketis' => '1',
+        ])
+        ->assertRedirect(route('admin.academic.index', ['tab' => 'kelas']))
+        ->assertSessionHas('toast', fn (array $toast): bool => $toast['type'] === 'warning');
+});

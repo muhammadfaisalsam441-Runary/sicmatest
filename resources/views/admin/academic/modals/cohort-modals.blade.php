@@ -4,32 +4,61 @@
     $oldCohortForm = old('form');
     $isGraduateCohortError = $errors->any() && (
         $oldCohortForm === 'graduate-cohort'
-        || ! in_array($oldCohortForm, ['class-new', 'class-edit', 'batch_classes', 'bulk_classes', 'generate-cohort'], true)
+        || (! $oldCohortForm && $errors->hasAny(['cohort_year', 'reason', 'deactivate_ketis']))
     );
-    $showGraduateCohortOnLoad = $errors->any() && (
-        $oldCohortForm === 'graduate-cohort'
-        || (! $oldCohortForm && $errors->has('cohort_year'))
-    );
+    $showGraduateCohortOnLoad = $isGraduateCohortError;
     $isGenerateCohortError = $errors->any() && (
-        $oldCohortForm === 'generate-cohort'
-        || ! in_array($oldCohortForm, ['class-new', 'class-edit', 'batch_classes', 'bulk_classes', 'graduate-cohort'], true)
-    );
-    $showGenerateCohortOnLoad = $errors->any() && (
         $oldCohortForm === 'generate-cohort'
         || (! $oldCohortForm && $errors->hasAny(['source_cohort_year', 'target_cohort_year', 'default_student_count', 'classes', 'classes.*']))
     );
+    $showGenerateCohortOnLoad = $isGenerateCohortError;
+
+    $archiveModalConfig = [
+        'initialCohort' => $isGraduateCohortError ? (string) old('cohort_year', $distinctCohorts->first() ?? '') : (string) ($distinctCohorts->first() ?? ''),
+        'initialReason' => $isGraduateCohortError ? (string) old('reason', '') : '',
+        'initialDeactivateKetis' => $isGraduateCohortError ? (bool) old('deactivate_ketis', true) : true,
+        'autoLoad' => $showGraduateCohortOnLoad,
+        'previewUrl' => route('admin.academic.cohorts.preview-archive'),
+    ];
+
+    $oldGenerateClasses = [];
+    if ($isGenerateCohortError && is_array(old('classes'))) {
+        foreach (array_values(old('classes')) as $idx => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $name = (string) ($item['name'] ?? '');
+            $oldGenerateClasses[] = [
+                'source_id' => 'old-'.$idx,
+                'source_name' => $name,
+                'target_name' => $name,
+                'target_code' => '',
+                'study_program' => (string) ($item['study_program'] ?? ''),
+                'student_count' => $item['student_count'] ?? '',
+                'already_exists' => false,
+                'selected' => true,
+            ];
+        }
+    }
+
+    $generateModalConfig = [
+        'initialSource' => $isGenerateCohortError ? (string) old('source_cohort_year', $distinctCohorts->first() ?? '') : (string) ($distinctCohorts->first() ?? ''),
+        'initialTarget' => $isGenerateCohortError ? (int) old('target_cohort_year', $targetDefault) : (int) $targetDefault,
+        'initialCopyStudentCount' => $isGenerateCohortError ? (bool) old('copy_student_count', true) : true,
+        'initialDefaultStudentCount' => $isGenerateCohortError ? old('default_student_count', 40) : 40,
+        'initialClasses' => $oldGenerateClasses,
+        'autoLoad' => $showGenerateCohortOnLoad,
+        'previewUrl' => route('admin.academic.cohorts.preview-generate'),
+    ];
 @endphp
 
 {{-- ========================================================================= --}}
 {{-- MODAL 1: LULUSKAN & ARSIPKAN ANGKATAN (COMPACT & SLEEK)                   --}}
 {{-- ========================================================================= --}}
 <x-modal name="modal-graduate-cohort" title="Luluskan & Arsipkan Angkatan" width="max-w-xl" :show="$showGraduateCohortOnLoad">
-    <div x-data="cohortArchiveModal({
-        initialCohort: '{{ $distinctCohorts->first() ?? '' }}',
-        previewUrl: '{{ route('admin.academic.cohorts.preview-archive') }}'
-    })"
-    x-on:open-modal.window="if ($event.detail === 'modal-graduate-cohort') { if (!preview && cohortYear) fetchPreview(); }"
-    class="flex flex-col gap-3.5">
+    <div x-data="cohortArchiveModal(@js($archiveModalConfig))"
+         x-on:open-modal.window="if ($event.detail === 'modal-graduate-cohort') { if (!preview && cohortYear) fetchPreview(); }"
+         class="flex flex-col gap-3.5">
 
         <div>
             <p class="text-xs text-muted">
@@ -39,7 +68,7 @@
 
         <form method="POST" action="{{ route('admin.academic.cohorts.graduate') }}"
               x-data="{ confirmGraduate: false }"
-              @open-modal.window="if ($event.detail === 'modal-graduate-cohort') { confirmGraduate = false; }"
+              x-on:open-modal.window="if ($event.detail === 'modal-graduate-cohort') { confirmGraduate = false; }"
               class="flex flex-col gap-3.5">
             @csrf
             <input type="hidden" name="form" value="graduate-cohort">
@@ -150,14 +179,20 @@
                         </div>
                     </div>
 
+                    {{-- Info jika seluruh kelas angkatan ini sudah berstatus arsip --}}
+                    <div x-show="preview.classes.length > 0 && preview.active_classes_count === 0 && preview.active_ketis_count === 0" class="flex items-center gap-2 rounded-lg border border-border bg-page px-2.5 py-2 text-[11px] text-muted">
+                        <i data-lucide="circle-check" class="size-3.5 shrink-0 text-success"></i>
+                        <span>Seluruh kelas dan akun Keti pada angkatan ini sudah berstatus arsip.</span>
+                    </div>
+
                     {{-- Daftar Keti Aktif Terdampak (Kompak) --}}
                     <div class="flex flex-col gap-1">
                         <div class="flex items-center justify-between text-[11px]">
-                            <span class="font-semibold text-ink">Akun Keti Aktif (<span x-text="preview.active_ketis.length"></span>)</span>
+                            <span class="font-semibold text-ink">Akun Keti Aktif (<span x-text="preview.active_ketis_count"></span>)</span>
                             <span class="text-muted text-[10px]">Akan dinonaktifkan</span>
                         </div>
                         <div class="max-h-24 overflow-y-auto divide-y divide-border rounded-lg border border-border bg-page/40 text-xs">
-                            <template x-for="keti in preview.active_ketis" :key="keti.id">
+                            <template x-for="keti in preview.active_ketis" :key="keti.id + '-' + keti.class_name">
                                 <div class="flex items-center justify-between px-2.5 py-1.5">
                                     <div class="flex items-center gap-1.5 min-w-0">
                                         <i data-lucide="user-x" class="size-3 text-danger shrink-0"></i>
@@ -203,7 +238,7 @@
                     Batal
                 </button>
                 <button type="submit" class="inline-flex items-center gap-1.5 rounded-control bg-danger px-4 py-1.5 text-xs font-semibold text-white hover:bg-danger/90 transition shadow-xs cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                        x-bind:disabled="!confirmGraduate || !cohortYear || loading || (preview && preview.classes.length === 0)">
+                        x-bind:disabled="!confirmGraduate || !cohortYear || loading || !preview || (preview.active_classes_count === 0 && preview.active_ketis_count === 0)">
                     <i data-lucide="graduation-cap" class="size-3.5" aria-hidden="true"></i>
                     <span>Luluskan &amp; Arsipkan Angkatan</span>
                 </button>
@@ -216,13 +251,9 @@
 {{-- MODAL 2: BUKA ANGKATAN BARU DARI TEMPLAT (COMPACT & SLEEK)               --}}
 {{-- ========================================================================= --}}
 <x-modal name="modal-generate-cohort" title="Buka Angkatan Baru dari Templat" width="max-w-3xl" :show="$showGenerateCohortOnLoad">
-    <div x-data="cohortGenerateModal({
-        initialSource: '{{ $distinctCohorts->first() ?? '' }}',
-        initialTarget: {{ $targetDefault }},
-        previewUrl: '{{ route('admin.academic.cohorts.preview-generate') }}'
-    })"
-    x-on:open-modal.window="if ($event.detail === 'modal-generate-cohort') { if (classes.length === 0 && sourceCohort && targetCohort) fetchPreview(); }"
-    class="flex flex-col gap-3.5">
+    <div x-data="cohortGenerateModal(@js($generateModalConfig))"
+         x-on:open-modal.window="if ($event.detail === 'modal-generate-cohort') { if (classes.length === 0 && sourceCohort && targetCohort) fetchPreview(); }"
+         class="flex flex-col gap-3.5">
 
         <div>
             <p class="text-xs text-muted">

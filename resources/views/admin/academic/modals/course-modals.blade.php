@@ -1,12 +1,29 @@
 @php
     $courseFormErrors = $errors->any() && in_array(old('form'), ['course-new', 'course-edit'], true);
+    $normalizedOldProgram = $courseFormErrors
+        ? (\App\Models\Academic\ClassGroup::normalizedProgram(is_string(old('study_program')) ? old('study_program') : null) ?? '')
+        : '';
+    $courseProdiOptions = [
+        'Pendidikan Teknik Informatika dan Komputer' => 'PTIK',
+        'Teknik Komputer' => 'Teknik Komputer',
+    ];
+    foreach (($courses ?? collect())->pluck('study_program')->filter() as $rawProgram) {
+        $normalized = \App\Models\Academic\ClassGroup::normalizedProgram((string) $rawProgram);
+        if ($normalized !== null && ! array_key_exists($normalized, $courseProdiOptions)) {
+            $courseProdiOptions[$normalized] = $normalized;
+        }
+    }
+    if ($normalizedOldProgram !== '' && ! array_key_exists($normalizedOldProgram, $courseProdiOptions)) {
+        $courseProdiOptions[$normalizedOldProgram] = $normalizedOldProgram;
+    }
+
     $initialCourseForm = [
         'id' => $courseFormErrors && old('form') === 'course-edit' ? old('course_id') : null,
         'code' => $courseFormErrors ? (string) old('code', '') : '',
         'sks' => $courseFormErrors ? (string) old('sks', 3) : '3',
         'name' => $courseFormErrors ? (string) old('name', '') : '',
         'curriculum' => $courseFormErrors ? (string) old('curriculum', '') : '',
-        'study_program' => $courseFormErrors ? (string) old('study_program', '') : '',
+        'study_program' => $normalizedOldProgram,
         'semester' => $courseFormErrors ? (string) old('semester', '') : '',
         'track' => $courseFormErrors ? (string) old('track', 'regular') : 'regular',
     ];
@@ -17,6 +34,18 @@
         course: @js($initialCourseForm),
         storeUrl: @js(route('admin.academic.courses.store')),
         updateUrlTemplate: @js(route('admin.academic.courses.update', '__COURSE__')),
+        normalizeProgram(val) {
+            if (!val) return '';
+            const trimmed = String(val).trim();
+            const upper = trimmed.toUpperCase();
+            if (upper === 'PTIK' || upper === 'PENDIDIKAN TEKNIK INFORMATIKA DAN KOMPUTER') {
+                return 'Pendidikan Teknik Informatika dan Komputer';
+            }
+            if (upper === 'TEKOM' || upper === 'TEKNIK KOMPUTER') {
+                return 'Teknik Komputer';
+            }
+            return trimmed;
+        },
         get isEdit() {
             return Boolean(this.course && this.course.id);
         },
@@ -33,7 +62,7 @@
                     sks: data.sks ?? 3,
                     name: data.name ?? '',
                     curriculum: data.curriculum ?? '',
-                    study_program: data.study_program ?? '',
+                    study_program: this.normalizeProgram(data.study_program),
                     semester: data.semester ? String(data.semester) : '',
                     track: data.track ?? 'regular',
                 };
@@ -98,10 +127,7 @@
                     <x-select id="course-form-prodi"
                               name="study_program"
                               x-model="course.study_program"
-                              :options="[
-                                  'Pendidikan Teknik Informatika dan Komputer' => 'PTIK',
-                                  'Teknik Komputer' => 'Teknik Komputer',
-                              ]"
+                              :options="$courseProdiOptions"
                               placeholder="Umum / Semua Prodi" />
                 </x-field>
                 <x-field label="Semester paket" name="semester" for="course-form-semester">

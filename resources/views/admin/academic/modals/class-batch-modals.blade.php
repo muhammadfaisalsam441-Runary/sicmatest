@@ -69,50 +69,32 @@
 </div>
 
 {{-- MODAL KONFIRMASI ARSIP BATCH --}}
-<div x-show="archiveConfirmModalOpen" x-cloak role="dialog" aria-modal="true" aria-labelledby="archive-class-modal-title" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div class="absolute inset-0 bg-ink/80 backdrop-blur-sm" @click="archiveConfirmModalOpen = false"></div>
-    <div class="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl">
-        <div class="flex items-start justify-between border-b border-border pb-3">
-            <h3 id="archive-class-modal-title" class="text-base font-bold text-ink">Arsipkan kelas terpilih?</h3>
-            <button type="button" @click="archiveConfirmModalOpen = false" aria-label="Tutup dialog" class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition hover:bg-slate-100 hover:text-ink">
-                <i data-lucide="x" class="size-4" aria-hidden="true"></i>
-            </button>
-        </div>
-        @if ($errors->any() && old('form') === 'batch_classes' && old('action') === 'archive')
-            <x-alert variant="danger" class="mt-3">{{ $errors->first() }}</x-alert>
-        @endif
-        <p class="mt-3 text-sm text-muted">
-            Sebanyak <strong class="text-ink" x-text="selectedIds.length"></strong> kelas terpilih akan dinonaktifkan (diarsipkan) dan tidak ikut dalam penjadwalan aktif.
-        </p>
-        <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
-            <x-button type="button" variant="ghost" @click="archiveConfirmModalOpen = false">Batal</x-button>
-            <x-button type="button" variant="danger" icon="lock" @click="submitBatch('archive')">Arsipkan</x-button>
-        </div>
+<x-modal name="class-archive-confirm" title="Arsipkan kelas terpilih?" width="max-w-md" :show="$errors->any() && old('form') === 'batch_classes' && old('action') === 'archive'">
+    @if ($errors->any() && old('form') === 'batch_classes' && old('action') === 'archive')
+        <x-alert variant="danger" class="mb-3">{{ $errors->first() }}</x-alert>
+    @endif
+    <p class="text-sm text-muted">
+        Sebanyak <strong class="text-ink" x-text="selectedIds.length"></strong> kelas terpilih akan dinonaktifkan (diarsipkan) dan tidak ikut dalam penjadwalan aktif.
+    </p>
+    <div class="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+        <x-button type="button" variant="ghost" x-on:click="$dispatch('close-modal', 'class-archive-confirm')">Batal</x-button>
+        <x-button type="button" variant="danger" icon="lock" x-on:click="$dispatch('close-modal', 'class-archive-confirm'); submitBatch('archive')">Arsipkan</x-button>
     </div>
-</div>
+</x-modal>
 
 {{-- MODAL KONFIRMASI HAPUS KELAS --}}
-<div x-show="deleteClassModalOpen" x-cloak role="dialog" aria-modal="true" aria-labelledby="delete-class-modal-title" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div class="absolute inset-0 bg-ink/80 backdrop-blur-sm" @click="deleteClassModalOpen = false"></div>
-    <div class="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl">
-        <div class="flex items-start justify-between border-b border-border pb-3">
-            <h3 id="delete-class-modal-title" class="text-base font-bold text-ink">Hapus kelas?</h3>
-            <button type="button" @click="deleteClassModalOpen = false" aria-label="Tutup dialog" class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition hover:bg-slate-100 hover:text-ink">
-                <i data-lucide="x" class="size-4" aria-hidden="true"></i>
-            </button>
-        </div>
-        @if ($errors->any() && old('form') === 'delete_class')
-            <x-alert variant="danger" class="mt-3">{{ $errors->first() }}</x-alert>
-        @endif
-        <p class="mt-3 text-sm text-muted">
-            Kelas <strong class="text-ink" x-text="deleteClassName"></strong> akan dihapus permanen jika belum memiliki data terkait.
-        </p>
-        <form method="POST" :action="deleteClassUrl" class="mt-5 flex flex-wrap items-center justify-end gap-2">
-            @csrf
-            @method('DELETE')
-            <input type="hidden" name="form" value="delete_class">
-            <x-button type="button" variant="ghost" @click="deleteClassModalOpen = false">Batal</x-button>
-            <x-button type="submit" variant="danger" icon="trash-2">Hapus Kelas</x-button>
-        </form>
-    </div>
-</div>
+<x-modal name="class-delete" title="Hapus kelas?" width="max-w-md" :show="$errors->any() && old('form') === 'delete_class'">
+    @if ($errors->any() && old('form') === 'delete_class')
+        <x-alert variant="danger" class="mb-3">{{ $errors->first() }}</x-alert>
+    @endif
+    <p class="text-sm text-muted">
+        Kelas <strong class="text-ink" x-text="deleteClassName"></strong> akan dihapus permanen jika belum memiliki data terkait.
+    </p>
+    <form method="POST" :action="deleteClassUrl" class="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+        @csrf
+        @method('DELETE')
+        <input type="hidden" name="form" value="delete_class">
+        <x-button type="button" variant="ghost" x-on:click="$dispatch('close-modal', 'class-delete')">Batal</x-button>
+        <x-button type="submit" variant="danger" icon="trash-2">Hapus Kelas</x-button>
+    </form>
+</x-modal>

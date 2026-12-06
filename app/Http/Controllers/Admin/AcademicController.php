@@ -105,19 +105,30 @@ class AcademicController extends Controller
             'unassigned' => $offerings->filter(fn ($o) => $o->teachingAssignments->isEmpty())->count(),
             'scheduled' => $offerings->filter(fn ($o) => $o->scheduleSessions->isNotEmpty())->count(),
         ];
-        $offeringPrograms = $offerings->pluck('classGroup.study_program')->filter()->unique()->sort()->values();
+        $offeringPrograms = $offerings->pluck('classGroup.study_program')
+            ->filter()
+            ->map(fn (?string $program): string => ClassGroup::shortProgram($program))
+            ->unique()
+            ->sort()
+            ->values();
         $offeringCohorts = $offerings->pluck('classGroup.cohort_year')->filter()->unique()->sortDesc()->values();
-        $offeringClasses = $offerings->pluck('classGroup')->unique('id')->sortBy('name')->values();
+        $offeringClasses = $offerings->pluck('classGroup')->filter()->unique('id')->sortBy('name')->values();
         $offeringSksList = $offerings->pluck('course.sks')->filter()->unique()->sort()->values();
         $offeringSemesters = $offerings->pluck('course.semester')->filter()->unique()->sort()->values();
 
+        $activeClassGroups = $classGroups->where('is_active', true);
         $classStats = [
             'total' => $classGroups->count(),
-            'needs_attention' => $classGroups->whereNull('student_count')->count(),
-            'complete' => $classGroups->whereNotNull('student_count')->count(),
+            'needs_attention' => $activeClassGroups->filter(fn (ClassGroup $c): bool => $c->student_count === null || (int) $c->student_count <= 0)->count(),
+            'complete' => $activeClassGroups->filter(fn (ClassGroup $c): bool => $c->student_count !== null && (int) $c->student_count > 0)->count(),
             'inactive' => $classGroups->where('is_active', false)->count(),
         ];
-        $distinctPrograms = $classGroups->pluck('study_program')->filter()->unique()->sort()->values();
+        $distinctPrograms = $classGroups->pluck('study_program')
+            ->filter()
+            ->map(fn (?string $program): string => ClassGroup::shortProgram($program))
+            ->unique()
+            ->sort()
+            ->values();
         $distinctCohorts = $classGroups->pluck('cohort_year')->filter()->unique()->sortDesc()->values();
         $classesPayload = $classGroups->mapWithKeys(fn (ClassGroup $c) => [$c->id => [
             'id' => $c->id,
@@ -138,7 +149,8 @@ class AcademicController extends Controller
             'periodImportCounts' => $periodImportCounts,
             'nextPeriodSuggestion' => $period?->nextTermSuggestion(),
             'sourcePeriods' => $sourcePeriods,
-            'autoOfferingPreview' => $tab === 'penawaran' && $period ? $offeringGenerator->previewFromCurriculum($period) : null,
+            'autoOfferingPreview' => $tab === 'penawaran' && $period ? $offeringGenerator->previewFromCurriculum($period, true) : null,
+            'autoOfferingPreviewWithoutElectives' => $tab === 'penawaran' && $period ? $offeringGenerator->previewFromCurriculum($period, false) : null,
             'classGroups' => $classGroups,
             'classStats' => $classStats,
             'distinctPrograms' => $distinctPrograms,
@@ -232,7 +244,7 @@ class AcademicController extends Controller
             ? implode(' · ', $parts).'.'
             : 'Kalender semester dan slot jam berhasil disiapkan.';
 
-        return to_route('admin.academic.index', ['tab' => $autoGenerate && $generated['created'] > 0 ? 'penawaran' : 'semester'])->with('toast', [
+        return to_route('admin.academic.index', ['tab' => $activateNow && $autoGenerate && $generated['created'] > 0 ? 'penawaran' : 'semester'])->with('toast', [
             'type' => 'success',
             'title' => "Semester {$newPeriod->name} dibuka",
             'message' => $message,
@@ -330,14 +342,22 @@ class AcademicController extends Controller
         $periodsChanged = $result['periods_created'] + $result['periods_updated'];
         $exceptionsChanged = $result['exceptions_created'] + $result['exceptions_updated'];
 
-        $this->audit->log('calendar.imported', Period::query()->active()->first() ?? new Period, null, [
-            'periods_created' => $result['periods_created'],
-            'periods_updated' => $result['periods_updated'],
-            'exceptions_created' => $result['exceptions_created'],
-            'exceptions_updated' => $result['exceptions_updated'],
-            'skipped' => $result['skipped'],
-            'errors_count' => count($result['errors']),
-        ]);
+        $auditTarget = Period::query()->active()->first()
+            ?? ($result['affected_period_ids'] !== []
+                ? Period::query()->whereIn('id', $result['affected_period_ids'])->first()
+                : null)
+            ?? Period::query()->latest('id')->first();
+
+        if ($auditTarget !== null) {
+            $this->audit->log('calendar.imported', $auditTarget, null, [
+                'periods_created' => $result['periods_created'],
+                'periods_updated' => $result['periods_updated'],
+                'exceptions_created' => $result['exceptions_created'],
+                'exceptions_updated' => $result['exceptions_updated'],
+                'skipped' => $result['skipped'],
+                'errors_count' => count($result['errors']),
+            ]);
+        }
 
         if ($periodsChanged === 0 && $exceptionsChanged === 0) {
             if ($result['errors'] !== []) {
@@ -470,8 +490,22 @@ class AcademicController extends Controller
 
     public function storeCourse(CourseRequest $request): RedirectResponse
     {
-        $course = Course::create($request->validated());
-        $this->audit->log('course.created', $course, null, $request->validated());
+        $data = $request->validated();
+        $trashed = Course::onlyTrashed()->where('code', $data['code'])->first();
+
+        if ($trashed !== null) {
+            $trashed->restore();
+            $trashed->update($data);
+            $this->audit->log('course.restored', $trashed, null, $data);
+
+            return to_route('admin.academic.index', ['tab' => 'mata-kuliah'])->with('toast', [
+                'type' => 'success',
+                'title' => "Mata kuliah {$trashed->name} dipulihkan dan disimpan",
+            ]);
+        }
+
+        $course = Course::create($data);
+        $this->audit->log('course.created', $course, null, $data);
 
         return to_route('admin.academic.index', ['tab' => 'mata-kuliah'])->with('toast', ['type' => 'success', 'title' => "Mata kuliah {$course->name} disimpan"]);
     }
@@ -549,32 +583,34 @@ class AcademicController extends Controller
         $ids = $validated['class_ids'];
         $count = count($ids);
 
-        match ($action) {
-            'set_student_count' => ClassGroup::query()->whereIn('id', $ids)->update(['student_count' => (int) $validated['student_count']]),
-            'set_cohort_year' => (function () use ($ids, $validated): void {
-                $newYear = (int) $validated['cohort_year'];
-                foreach (ClassGroup::query()->whereIn('id', $ids)->get() as $class) {
-                    $name = trim($class->name);
-                    if ($class->cohort_year !== null && preg_match('/\b'.preg_quote((string) $class->cohort_year, '/').'$/', $name)) {
-                        $name = preg_replace('/\b'.preg_quote((string) $class->cohort_year, '/').'$/', (string) $newYear, $name) ?? $name;
+        DB::transaction(function () use ($action, $ids, $validated): void {
+            match ($action) {
+                'set_student_count' => ClassGroup::query()->whereIn('id', $ids)->update(['student_count' => (int) $validated['student_count']]),
+                'set_cohort_year' => (function () use ($ids, $validated): void {
+                    $newYear = (int) $validated['cohort_year'];
+                    foreach (ClassGroup::query()->whereIn('id', $ids)->get() as $class) {
+                        $name = trim($class->name);
+                        if ($class->cohort_year !== null && preg_match('/\b'.preg_quote((string) $class->cohort_year, '/').'$/', $name)) {
+                            $name = preg_replace('/\b'.preg_quote((string) $class->cohort_year, '/').'$/', (string) $newYear, $name) ?? $name;
+                        }
+                        $code = ClassGroup::formatCode($name, $newYear, $class->id);
+                        $class->update([
+                            'name' => $name,
+                            'cohort_year' => $newYear,
+                            'code' => $code,
+                        ]);
                     }
-                    $code = ClassGroup::formatCode($name, $newYear, $class->id);
-                    $class->update([
-                        'name' => $name,
-                        'cohort_year' => $newYear,
-                        'code' => $code,
-                    ]);
-                }
-            })(),
-            'set_study_program' => (function () use ($ids, $validated): void {
-                $prodi = trim((string) $validated['study_program']);
-                if ($prodi !== '') {
-                    ClassGroup::query()->whereIn('id', $ids)->update(['study_program' => $prodi]);
-                }
-            })(),
-            'activate' => ClassGroup::query()->whereIn('id', $ids)->update(['is_active' => true]),
-            'archive' => ClassGroup::query()->whereIn('id', $ids)->update(['is_active' => false]),
-        };
+                })(),
+                'set_study_program' => (function () use ($ids, $validated): void {
+                    $prodi = ClassGroup::normalizedProgram((string) $validated['study_program']) ?? trim((string) $validated['study_program']);
+                    if ($prodi !== '') {
+                        ClassGroup::query()->whereIn('id', $ids)->update(['study_program' => $prodi]);
+                    }
+                })(),
+                'activate' => ClassGroup::query()->whereIn('id', $ids)->update(['is_active' => true]),
+                'archive' => ClassGroup::query()->whereIn('id', $ids)->update(['is_active' => false]),
+            };
+        });
 
         if ($count > 0 && ($firstClass = ClassGroup::find($ids[0]))) {
             $this->audit->log('class_group.batch_updated', $firstClass, null, $validated);
@@ -599,42 +635,48 @@ class AcademicController extends Controller
         ]);
 
         $updatedCount = 0;
-        foreach ($validated['classes'] as $item) {
-            $classGroup = ClassGroup::find($item['id']);
-            if (! $classGroup) {
-                continue;
+        $firstUpdatedClass = null;
+
+        DB::transaction(function () use ($validated, &$updatedCount, &$firstUpdatedClass): void {
+            foreach ($validated['classes'] as $item) {
+                $classGroup = ClassGroup::find($item['id']);
+                if (! $classGroup) {
+                    continue;
+                }
+
+                $isActive = ! empty($item['is_active']);
+                $cohortYear = (int) $item['cohort_year'];
+                $name = trim($item['name']);
+                $studentCount = is_numeric($item['student_count'] ?? null) && (int) $item['student_count'] > 0
+                    ? (int) $item['student_count']
+                    : null;
+                $studyProgram = ClassGroup::normalizedProgram($item['study_program']) ?? trim($item['study_program']);
+
+                if ($classGroup->cohort_year !== null
+                    && $classGroup->cohort_year !== $cohortYear
+                    && $name === $classGroup->name
+                    && preg_match('/\b'.preg_quote((string) $classGroup->cohort_year, '/').'$/', $name)) {
+                    $name = preg_replace('/\b'.preg_quote((string) $classGroup->cohort_year, '/').'$/', (string) $cohortYear, $name) ?? $name;
+                }
+
+                $code = ClassGroup::formatCode($name, $cohortYear, $classGroup->id);
+
+                $classGroup->update([
+                    'name' => $name,
+                    'code' => $code,
+                    'study_program' => $studyProgram,
+                    'cohort_year' => $cohortYear,
+                    'student_count' => $studentCount,
+                    'is_active' => $isActive,
+                ]);
+
+                $firstUpdatedClass ??= $classGroup;
+                $updatedCount++;
             }
+        });
 
-            $isActive = ! empty($item['is_active']);
-            $cohortYear = (int) $item['cohort_year'];
-            $name = trim($item['name']);
-            $studentCount = is_numeric($item['student_count'] ?? null) && (int) $item['student_count'] > 0
-                ? (int) $item['student_count']
-                : null;
-            $studyProgram = trim($item['study_program']);
-
-            if ($classGroup->cohort_year !== null
-                && $classGroup->cohort_year !== $cohortYear
-                && $name === $classGroup->name
-                && preg_match('/\b'.preg_quote((string) $classGroup->cohort_year, '/').'$/', $name)) {
-                $name = preg_replace('/\b'.preg_quote((string) $classGroup->cohort_year, '/').'$/', (string) $cohortYear, $name) ?? $name;
-            }
-
-            $code = ClassGroup::formatCode($name, $cohortYear, $classGroup->id);
-
-            $classGroup->update([
-                'name' => $name,
-                'code' => $code,
-                'study_program' => $studyProgram,
-                'cohort_year' => $cohortYear,
-                'student_count' => $studentCount,
-                'is_active' => $isActive,
-            ]);
-            $updatedCount++;
-        }
-
-        if (! empty($validated['classes']) && ($firstClass = ClassGroup::find($validated['classes'][0]['id']))) {
-            $this->audit->log('class_group.bulk_updated', $firstClass, null, ['count' => $updatedCount]);
+        if ($firstUpdatedClass !== null) {
+            $this->audit->log('class_group.bulk_updated', $firstUpdatedClass, null, ['count' => $updatedCount]);
         }
 
         return to_route('admin.academic.index', ['tab' => 'kelas'])->with('toast', [
@@ -756,24 +798,32 @@ class AcademicController extends Controller
             'offering_ids.*' => ['integer', 'exists:course_offerings,id'],
         ]);
 
-        $ids = $validated['offering_ids'];
-        $withSessions = CourseOffering::query()->whereIn('id', $ids)->whereHas('scheduleSessions')->count();
-        if ($withSessions > 0) {
-            return back()->with('error', "{$withSessions} penawaran tidak dapat dihapus karena sudah memiliki sesi jadwal di draf.");
+        $ids = array_values(array_unique(array_map('intval', $validated['offering_ids'])));
+        $protectedCount = CourseOffering::query()->whereIn('id', $ids)->whereHas('scheduleSessions')->count();
+        $offerings = CourseOffering::query()->whereIn('id', $ids)->whereDoesntHave('scheduleSessions')->get();
+
+        if ($offerings->isEmpty()) {
+            return back()->with('error', "{$protectedCount} penawaran tidak dapat dihapus karena sudah memiliki sesi jadwal di draf.");
         }
 
-        $offerings = CourseOffering::query()->whereIn('id', $ids)->get();
         $count = $offerings->count();
 
-        foreach ($offerings as $offering) {
-            $this->audit->log('course_offering.deleted', $offering, $offering->only(['period_id', 'course_id', 'class_group_id']));
-            $offering->teachingAssignments()->delete();
-            $offering->delete();
-        }
+        DB::transaction(function () use ($offerings): void {
+            foreach ($offerings as $offering) {
+                $this->audit->log('course_offering.deleted', $offering, $offering->only(['period_id', 'course_id', 'class_group_id']));
+                $offering->teachingAssignments()->delete();
+                $offering->delete();
+            }
+        });
 
-        return to_route('admin.academic.index', ['tab' => 'penawaran'])->with('toast', [
+        $toast = [
             'type' => 'success',
             'title' => "Berhasil menghapus {$count} penawaran kuliah",
-        ]);
+        ];
+        if ($protectedCount > 0) {
+            $toast['message'] = "{$protectedCount} penawaran yang sudah memiliki sesi jadwal otomatis dilindungi dan tidak dihapus.";
+        }
+
+        return to_route('admin.academic.index', ['tab' => 'penawaran'])->with('toast', $toast);
     }
 }

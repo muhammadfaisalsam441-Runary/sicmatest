@@ -1,3 +1,13 @@
+            @php
+                $normalizedProgramSuggestions = $classGroups->pluck('study_program')
+                    ->map(fn (?string $program): ?string => \App\Models\Academic\ClassGroup::normalizedProgram($program))
+                    ->filter()
+                    ->merge(['Pendidikan Teknik Informatika dan Komputer', 'Teknik Komputer'])
+                    ->unique()
+                    ->sort()
+                    ->values();
+            @endphp
+
             <div class="flex flex-col gap-4 admin-page-stack"
                  x-data="classManager(@js($classesPayload ?? []))"
                  x-init="
@@ -23,24 +33,22 @@
                          @endif
                      @endif
                  "
-                 :data-editing="(editMode || batchModalOpen || selectedIds.length > 0) ? 'true' : null"
+                 :data-editing="(editMode || batchModalOpen || selectedIds.length > 0 || hasActiveFilters) ? 'true' : null"
                  :data-bulk-editing="editMode ? 'true' : null"
-                 @sicma:navigated.document="if (! $event.detail?.failed) { batchModalOpen = false; editMode = false }">
+                 x-on:sicma:navigated.document="if (! $event.detail?.failed) { batchModalOpen = false; editMode = false }">
                 <div
                     class="flex flex-col gap-4"
                     x-data="{
-                        deleteClassModalOpen: false,
                         deleteClassUrl: '',
                         deleteClassName: '',
-                        archiveConfirmModalOpen: false,
                         confirmDeleteClass(url, name) {
                             this.deleteClassUrl = url;
                             this.deleteClassName = name;
-                            this.deleteClassModalOpen = true;
+                            this.$dispatch('open-modal', 'class-delete');
                         },
                     }"
-                    @sicma:navigated.document="if (! $event.detail?.failed) { deleteClassModalOpen = false; archiveConfirmModalOpen = false }"
-                    @keydown.escape.window="batchModalOpen = false; deleteClassModalOpen = false; archiveConfirmModalOpen = false"
+                    x-on:sicma:navigated.document="if (! $event.detail?.failed) { $dispatch('close-modal', 'class-delete'); $dispatch('close-modal', 'class-archive-confirm') }"
+                    x-on:keydown.escape.window="batchModalOpen = false"
                 >
                 @if ($errors->any() && ! in_array(old('form'), ['class-new', 'class-edit', 'graduate-cohort', 'generate-cohort', 'delete_class'], true) && ! (old('form') === 'batch_classes' && in_array(old('action'), ['set_student_count', 'set_cohort_year', 'set_study_program'], true)))
                     <x-alert variant="danger">{{ $errors->first() }}</x-alert>
@@ -90,7 +98,7 @@
                         <select id="class-prodi-filter" x-model="prodiFilter" aria-label="Filter Program Studi" class="w-full sm:w-40 rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
                             <option value="">Semua Prodi</option>
                             @foreach ($distinctPrograms ?? [] as $dp)
-                                <option value="{{ $dp }}">{{ \App\Models\Academic\ClassGroup::shortProgram($dp) }}</option>
+                                <option value="{{ $dp }}">{{ $dp }}</option>
                             @endforeach
                         </select>
 
@@ -111,8 +119,8 @@
                             <option value="repeat">Mengulang</option>
                         </select>
 
-                        <button type="button" @click="search = ''; prodiFilter = ''; cohortFilter = ''; trackFilter = ''; statusFilter = 'semua'"
-                                x-show="search !== '' || prodiFilter !== '' || cohortFilter !== '' || trackFilter !== '' || statusFilter !== 'semua'"
+                        <button type="button" x-on:click="resetFilters()"
+                                x-show="hasActiveFilters"
                                 x-cloak
                                 class="inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-control border border-border px-3 text-xs font-semibold text-muted hover:text-ink hover:bg-page transition cursor-pointer">
                             <i data-lucide="rotate-ccw" class="size-3.5" aria-hidden="true"></i>
@@ -173,13 +181,13 @@
                                             default => 'border-border bg-page text-muted',
                                         };
                                         $searchStr = mb_strtolower($classGroup->name.' '.$classGroup->study_program.' '.$shortProdi.' '.$classGroup->cohort_year.' '.$classGroup->code);
-                                        $needsAttention = $classGroup->student_count === null;
+                                        $needsAttention = $classGroup->student_count === null || (int) $classGroup->student_count <= 0;
                                         $statusKey = ! $classGroup->is_active ? 'arsip' : ($needsAttention ? 'perlu_dilengkapi' : 'lengkap');
                                     @endphp
                                     <tr data-id="{{ $classGroup->id }}"
                                         data-search="{{ $searchStr }}"
                                         data-status="{{ $statusKey }}"
-                                        data-prodi="{{ $classGroup->study_program }}"
+                                        data-prodi="{{ $shortProdi }}"
                                         data-cohort="{{ $classGroup->cohort_year }}"
                                         x-show="isRowVisible({{ $classGroup->id }})"
                                         class="sicma-table-row"
@@ -205,7 +213,7 @@
                                                        form="bulkClassForm"
                                                        name="classes[{{ $index }}][name]"
                                                        value="{{ $classGroup->name }}"
-                                                       :disabled="!editMode"
+                                                       :disabled="!editMode || !isRowVisible({{ $classGroup->id }})"
                                                        x-model="classesData[{{ $classGroup->id }}].name"
                                                        required
                                                        class="w-36 rounded-control border border-border bg-surface px-2.5 py-1 text-sm font-semibold text-ink focus:border-primary focus:outline-none">
@@ -225,7 +233,7 @@
                                                        form="bulkClassForm"
                                                        name="classes[{{ $index }}][study_program]"
                                                        value="{{ $classGroup->study_program }}"
-                                                       :disabled="!editMode"
+                                                       :disabled="!editMode || !isRowVisible({{ $classGroup->id }})"
                                                        x-model="classesData[{{ $classGroup->id }}].study_program"
                                                        list="prodi-options-grid"
                                                        required
@@ -241,7 +249,7 @@
                                                        form="bulkClassForm"
                                                        name="classes[{{ $index }}][cohort_year]"
                                                        value="{{ $classGroup->cohort_year }}"
-                                                       :disabled="!editMode"
+                                                       :disabled="!editMode || !isRowVisible({{ $classGroup->id }})"
                                                        x-model="classesData[{{ $classGroup->id }}].cohort_year"
                                                        required
                                                        class="w-20 rounded-control border border-border bg-surface px-2 py-1 text-center text-sm text-ink focus:border-primary focus:outline-none">
@@ -258,7 +266,7 @@
                                         {{-- Jumlah Mahasiswa (Peserta) --}}
                                         <td class="px-4 py-3 text-center">
                                             <div x-show="!editMode">
-                                                @if ($classGroup->student_count)
+                                                @if ($classGroup->student_count && (int) $classGroup->student_count > 0)
                                                     <span class="inline-flex items-center gap-1 rounded-full bg-page px-2.5 py-0.5 text-xs font-semibold text-ink border border-border">
                                                         <i data-lucide="users" class="size-3 text-muted"></i>
                                                         {{ $classGroup->student_count }} mhs
@@ -275,7 +283,7 @@
                                                        form="bulkClassForm"
                                                        name="classes[{{ $index }}][student_count]"
                                                        value="{{ $classGroup->student_count }}"
-                                                       :disabled="!editMode"
+                                                       :disabled="!editMode || !isRowVisible({{ $classGroup->id }})"
                                                        x-model="classesData[{{ $classGroup->id }}].student_count"
                                                        placeholder="0 mhs"
                                                        class="w-24 rounded-control border border-primary/40 bg-surface px-2.5 py-1 text-center text-sm font-bold text-ink focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none shadow-xs">
@@ -287,22 +295,22 @@
                                             <div x-show="!editMode">
                                                 @if (! $classGroup->is_active)
                                                     <x-status-badge>Arsip</x-status-badge>
-                                                @elseif ($classGroup->student_count === null)
+                                                @elseif ($needsAttention)
                                                     <x-status-badge variant="warning">Perlu dilengkapi</x-status-badge>
                                                 @else
                                                     <x-status-badge variant="success">Lengkap</x-status-badge>
                                                 @endif
                                             </div>
                                             <div x-show="editMode" x-cloak class="flex items-center justify-center gap-1.5">
-                                                <input type="hidden" form="bulkClassForm" name="classes[{{ $index }}][id]" value="{{ $classGroup->id }}" :disabled="!editMode">
-                                                <input type="hidden" form="bulkClassForm" name="classes[{{ $index }}][is_active]" value="0" :disabled="!editMode">
+                                                <input type="hidden" form="bulkClassForm" name="classes[{{ $index }}][id]" value="{{ $classGroup->id }}" :disabled="!editMode || !isRowVisible({{ $classGroup->id }})">
+                                                <input type="hidden" form="bulkClassForm" name="classes[{{ $index }}][is_active]" value="0" :disabled="!editMode || !isRowVisible({{ $classGroup->id }})">
                                                 <label class="inline-flex items-center gap-1 text-xs cursor-pointer">
                                                     <input type="checkbox"
                                                            form="bulkClassForm"
                                                            name="classes[{{ $index }}][is_active]"
                                                            value="1"
                                                            @checked($classGroup->is_active)
-                                                           :disabled="!editMode"
+                                                           :disabled="!editMode || !isRowVisible({{ $classGroup->id }})"
                                                            x-model="classesData[{{ $classGroup->id }}].is_active"
                                                            class="size-4 accent-primary rounded cursor-pointer">
                                                     <span class="text-[11px]" x-text="classesData[{{ $classGroup->id }}].is_active ? 'Aktif' : 'Nonaktif'"></span>
@@ -349,7 +357,7 @@
                                         <td colspan="8" class="py-12 text-center text-muted">
                                             <i data-lucide="search-x" class="mx-auto size-8 text-muted/60 mb-2" aria-hidden="true"></i>
                                             <p class="font-medium text-ink">Tidak ada kelas yang cocok dengan filter atau pencarian.</p>
-                                            <button type="button" @click="search = ''; prodiFilter = ''; cohortFilter = ''; statusFilter = 'semua'"
+                                            <button type="button" x-on:click="resetFilters()"
                                                     class="mt-3 inline-flex items-center gap-1.5 rounded-control border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary-soft transition cursor-pointer">
                                                 <i data-lucide="rotate-ccw" class="size-3.5" aria-hidden="true"></i>
                                                 <span>Reset Filter</span>
@@ -363,12 +371,12 @@
 
                     {{-- Footer jika dalam editMode --}}
                     <div x-show="editMode" x-cloak class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-                        <span class="text-xs text-muted">Simpan setelah selesai mengubah data kelas di atas.</span>
+                        <span class="text-xs text-muted">Menyimpan <strong class="text-ink" x-text="visibleIds.length"></strong> kelas yang tampil saat ini.</span>
                         <div class="flex flex-wrap gap-2">
-                            <button type="button" @click="cancelEditMode()" class="rounded-control border border-border bg-surface px-4 py-2 text-xs font-semibold text-muted hover:text-ink transition cursor-pointer">
+                            <button type="button" x-on:click="cancelEditMode()" class="rounded-control border border-border bg-surface px-4 py-2 text-xs font-semibold text-muted hover:text-ink transition cursor-pointer">
                                 Batal
                             </button>
-                            <button type="submit" form="bulkClassForm" class="inline-flex items-center gap-1.5 rounded-control bg-primary px-5 py-2 text-xs font-bold text-white hover:bg-primary/90 transition shadow-sm cursor-pointer">
+                            <button type="submit" form="bulkClassForm" x-bind:disabled="visibleIds.length === 0" class="inline-flex items-center gap-1.5 rounded-control bg-primary px-5 py-2 text-xs font-bold text-white hover:bg-primary/90 transition shadow-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-50">
                                 <i data-lucide="check" class="size-4" aria-hidden="true"></i>
                                 Simpan Semua Perubahan
                             </button>
@@ -403,7 +411,7 @@
                     </button>
 
                     {{-- 5. Arsipkan --}}
-                    <button type="button" @click="archiveConfirmModalOpen = true" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-danger/85 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-danger">
+                    <button type="button" x-on:click="$dispatch('open-modal', 'class-archive-confirm')" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-danger/85 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-danger">
                         <i data-lucide="lock" class="size-3.5" aria-hidden="true"></i>
                         Arsipkan
                     </button>
@@ -433,12 +441,12 @@
 
                 {{-- Datalist options untuk prodi --}}
                 <datalist id="prodi-options-grid">
-                    @foreach ($distinctPrograms ?? [] as $dp)
+                    @foreach ($normalizedProgramSuggestions as $dp)
                         <option value="{{ $dp }}"></option>
                     @endforeach
                 </datalist>
                 <datalist id="prodi-options-batch">
-                    @foreach ($distinctPrograms ?? [] as $dp)
+                    @foreach ($normalizedProgramSuggestions as $dp)
                         <option value="{{ $dp }}"></option>
                     @endforeach
                 </datalist>

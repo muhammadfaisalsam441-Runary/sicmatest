@@ -34,7 +34,7 @@ class PeriodRequest extends FormRequest
             'name' => [
                 'required',
                 'string',
-                'max:60',
+                'max:80',
                 function (string $attribute, mixed $value, Closure $fail) use ($periodId): void {
                     if (Period::hasDuplicateName((string) $value, $periodId)) {
                         $fail("Semester dengan nama \"{$value}\" sudah ada. Gunakan nama lain.");
@@ -43,10 +43,10 @@ class PeriodRequest extends FormRequest
             ],
             'start_date' => ['required', 'date'],
             'end_date' => ['required', 'date', 'after:start_date'],
-            'uts_start' => ['nullable', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
-            'uts_end' => ['nullable', 'date', 'after_or_equal:uts_start', 'before_or_equal:end_date'],
-            'uas_start' => ['nullable', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
-            'uas_end' => ['nullable', 'date', 'after_or_equal:uas_start', 'before_or_equal:end_date'],
+            'uts_start' => ['nullable', 'required_with:uts_end', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
+            'uts_end' => ['nullable', 'required_with:uts_start', 'date', 'after_or_equal:uts_start', 'before_or_equal:end_date'],
+            'uas_start' => ['nullable', 'required_with:uas_end', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
+            'uas_end' => ['nullable', 'required_with:uas_start', 'date', 'after_or_equal:uas_start', 'before_or_equal:end_date'],
         ];
     }
 
@@ -56,6 +56,7 @@ class PeriodRequest extends FormRequest
     public function attributes(): array
     {
         return [
+            'name' => 'nama semester',
             'start_date' => 'mulai kuliah',
             'end_date' => 'akhir kuliah',
             'uts_start' => 'mulai UTS',

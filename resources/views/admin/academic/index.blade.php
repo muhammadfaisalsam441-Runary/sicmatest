@@ -19,7 +19,7 @@
             <x-slot:actions>
                 @if ($tab === 'semester')
                     <div class="flex flex-wrap items-center gap-2" x-data>
-                        <x-button variant="secondary" size="sm" icon="download" :href="route('admin.academic.calendar.export')">Ekspor Excel</x-button>
+                        <x-button variant="secondary" size="sm" icon="download" :href="route('admin.academic.calendar.export')" data-native download>Ekspor Excel</x-button>
                         <x-button variant="secondary" size="sm" icon="upload" x-on:click="$dispatch('open-modal', 'calendar-import')">Impor Excel</x-button>
                         <x-button size="sm" icon="plus" x-on:click="$dispatch('open-modal', 'period-new')">Buka semester baru</x-button>
                     </div>

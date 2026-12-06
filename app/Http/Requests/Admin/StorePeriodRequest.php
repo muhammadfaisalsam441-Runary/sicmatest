@@ -40,10 +40,10 @@ class StorePeriodRequest extends FormRequest
             ],
             'start_date' => ['required', 'date'],
             'end_date' => ['required', 'date', 'after:start_date'],
-            'uts_start' => ['nullable', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
-            'uts_end' => ['nullable', 'date', 'after_or_equal:uts_start', 'before_or_equal:end_date'],
-            'uas_start' => ['nullable', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
-            'uas_end' => ['nullable', 'date', 'after_or_equal:uas_start', 'before_or_equal:end_date'],
+            'uts_start' => ['nullable', 'required_with:uts_end', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
+            'uts_end' => ['nullable', 'required_with:uts_start', 'date', 'after_or_equal:uts_start', 'before_or_equal:end_date'],
+            'uas_start' => ['nullable', 'required_with:uas_end', 'date', 'after_or_equal:start_date', 'before_or_equal:end_date'],
+            'uas_end' => ['nullable', 'required_with:uas_start', 'date', 'after_or_equal:uas_start', 'before_or_equal:end_date'],
             'copy_time_slots' => ['sometimes', 'boolean'],
             'copy_load_targets' => ['sometimes', 'boolean'],
             'auto_generate_offerings' => ['sometimes', 'boolean'],
@@ -60,6 +60,10 @@ class StorePeriodRequest extends FormRequest
             'name' => 'nama semester',
             'start_date' => 'mulai kuliah',
             'end_date' => 'akhir kuliah',
+            'uts_start' => 'mulai UTS',
+            'uts_end' => 'selesai UTS',
+            'uas_start' => 'mulai UAS',
+            'uas_end' => 'selesai UAS',
         ];
     }
 }

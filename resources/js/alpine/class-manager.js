@@ -46,7 +46,11 @@ export function classManager(initialClasses = {}) {
                 if (origStatus !== this.statusFilter && curStatus !== this.statusFilter) return false;
             }
 
-            if (this.prodiFilter && cls.study_program !== this.prodiFilter && orig.study_program !== this.prodiFilter) {
+            if (this.prodiFilter
+                && cls.short_program !== this.prodiFilter
+                && orig.short_program !== this.prodiFilter
+                && cls.study_program !== this.prodiFilter
+                && orig.study_program !== this.prodiFilter) {
                 return false;
             }
 
@@ -65,6 +69,22 @@ export function classManager(initialClasses = {}) {
             return Object.keys(this.classesData)
                 .map(Number)
                 .filter((id) => this.isRowVisible(id));
+        },
+
+        get hasActiveFilters() {
+            return this.search.trim() !== ''
+                || this.prodiFilter !== ''
+                || this.cohortFilter !== ''
+                || this.trackFilter !== ''
+                || this.statusFilter !== 'semua';
+        },
+
+        resetFilters() {
+            this.search = '';
+            this.prodiFilter = '';
+            this.cohortFilter = '';
+            this.trackFilter = '';
+            this.statusFilter = 'semua';
         },
 
         ...bulkSelectionMethods(function () {

@@ -22,35 +22,35 @@
             </x-alert>
         @endif
 
-        <x-field label="Nama semester & tahun akademik" name="name" for="period-new-name" required>
-            <x-input id="period-new-name" name="name" :value="old('name', $suggestion['name'])" placeholder="Contoh: Genap 2026/2027" required />
+        <x-field label="Nama semester & tahun akademik" name="name" for="period-new-name" :error-key="$periodFormErrors ? 'name' : '__ignore_pn_name'" required>
+            <x-input id="period-new-name" name="name" :error-key="$periodFormErrors ? 'name' : '__ignore_pn_name'" :value="$periodFormErrors ? old('name', $suggestion['name']) : $suggestion['name']" placeholder="Contoh: Genap 2026/2027" required />
         </x-field>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <x-field label="Mulai kuliah" name="start_date" for="period-new-start" required>
-                <x-input type="date" id="period-new-start" name="start_date" :value="old('start_date', $suggestion['start_date'])" required />
+            <x-field label="Mulai kuliah" name="start_date" for="period-new-start" :error-key="$periodFormErrors ? 'start_date' : '__ignore_pn_start'" required>
+                <x-input type="date" id="period-new-start" name="start_date" :error-key="$periodFormErrors ? 'start_date' : '__ignore_pn_start'" :value="$periodFormErrors ? old('start_date', $suggestion['start_date']) : $suggestion['start_date']" required />
             </x-field>
-            <x-field label="Akhir kuliah" name="end_date" for="period-new-end" required>
-                <x-input type="date" id="period-new-end" name="end_date" :value="old('end_date', $suggestion['end_date'])" required />
+            <x-field label="Akhir kuliah" name="end_date" for="period-new-end" :error-key="$periodFormErrors ? 'end_date' : '__ignore_pn_end'" required>
+                <x-input type="date" id="period-new-end" name="end_date" :error-key="$periodFormErrors ? 'end_date' : '__ignore_pn_end'" :value="$periodFormErrors ? old('end_date', $suggestion['end_date']) : $suggestion['end_date']" required />
             </x-field>
-            <x-field label="Mulai UTS (opsional)" name="uts_start" for="period-new-uts-start">
-                <x-input type="date" id="period-new-uts-start" name="uts_start" :value="old('uts_start')" />
+            <x-field label="Mulai UTS (opsional)" name="uts_start" for="period-new-uts-start" :error-key="$periodFormErrors ? 'uts_start' : '__ignore_pn_uts_start'">
+                <x-input type="date" id="period-new-uts-start" name="uts_start" :error-key="$periodFormErrors ? 'uts_start' : '__ignore_pn_uts_start'" :value="$periodFormErrors ? old('uts_start') : null" />
             </x-field>
-            <x-field label="Selesai UTS (opsional)" name="uts_end" for="period-new-uts-end">
-                <x-input type="date" id="period-new-uts-end" name="uts_end" :value="old('uts_end')" />
+            <x-field label="Selesai UTS (opsional)" name="uts_end" for="period-new-uts-end" :error-key="$periodFormErrors ? 'uts_end' : '__ignore_pn_uts_end'">
+                <x-input type="date" id="period-new-uts-end" name="uts_end" :error-key="$periodFormErrors ? 'uts_end' : '__ignore_pn_uts_end'" :value="$periodFormErrors ? old('uts_end') : null" />
             </x-field>
-            <x-field label="Mulai UAS (opsional)" name="uas_start" for="period-new-uas-start">
-                <x-input type="date" id="period-new-uas-start" name="uas_start" :value="old('uas_start')" />
+            <x-field label="Mulai UAS (opsional)" name="uas_start" for="period-new-uas-start" :error-key="$periodFormErrors ? 'uas_start' : '__ignore_pn_uas_start'">
+                <x-input type="date" id="period-new-uas-start" name="uas_start" :error-key="$periodFormErrors ? 'uas_start' : '__ignore_pn_uas_start'" :value="$periodFormErrors ? old('uas_start') : null" />
             </x-field>
-            <x-field label="Selesai UAS (opsional)" name="uas_end" for="period-new-uas-end">
-                <x-input type="date" id="period-new-uas-end" name="uas_end" :value="old('uas_end')" />
+            <x-field label="Selesai UAS (opsional)" name="uas_end" for="period-new-uas-end" :error-key="$periodFormErrors ? 'uas_end' : '__ignore_pn_uas_end'">
+                <x-input type="date" id="period-new-uas-end" name="uas_end" :error-key="$periodFormErrors ? 'uas_end' : '__ignore_pn_uas_end'" :value="$periodFormErrors ? old('uas_end') : null" />
             </x-field>
         </div>
 
         <div class="flex flex-col gap-2 rounded-control border border-border bg-page p-3 text-sm">
             <label class="flex items-start gap-2.5 cursor-pointer">
                 <input type="hidden" name="copy_time_slots" value="0">
-                <input type="checkbox" name="copy_time_slots" value="1" class="mt-0.5 size-4 accent-primary" @checked(old('copy_time_slots', true))>
+                <input type="checkbox" name="copy_time_slots" value="1" class="mt-0.5 size-4 accent-primary" @checked($periodFormErrors ? old('copy_time_slots', true) : true)>
                 <span>
                     <strong class="block text-ink">Salin slot jam kuliah</strong>
                     <span class="text-xs text-muted">Menyalin jam perkuliahan (I–XI) dari semester aktif sebelumnya.</span>
@@ -58,7 +58,7 @@
             </label>
             <label class="flex items-start gap-2.5 cursor-pointer">
                 <input type="hidden" name="copy_load_targets" value="0">
-                <input type="checkbox" name="copy_load_targets" value="1" class="mt-0.5 size-4 accent-primary" @checked(old('copy_load_targets', true))>
+                <input type="checkbox" name="copy_load_targets" value="1" class="mt-0.5 size-4 accent-primary" @checked($periodFormErrors ? old('copy_load_targets', true) : true)>
                 <span>
                     <strong class="block text-ink">Salin target &amp; maksimum SKS dosen</strong>
                     <span class="text-xs text-muted">Menyalin target dan batas maksimum SKS dosen dari semester sebelumnya agar tidak perlu diisi ulang.</span>
@@ -66,7 +66,7 @@
             </label>
             <label class="flex items-start gap-2.5 cursor-pointer">
                 <input type="hidden" name="auto_generate_offerings" value="0">
-                <input type="checkbox" name="auto_generate_offerings" value="1" class="mt-0.5 size-4 accent-primary" @checked(old('auto_generate_offerings', true))>
+                <input type="checkbox" name="auto_generate_offerings" value="1" class="mt-0.5 size-4 accent-primary" @checked($periodFormErrors ? old('auto_generate_offerings', true) : true)>
                 <span>
                     <strong class="block text-ink">Generate penawaran perkuliahan otomatis (Semester 1–6)</strong>
                     <span class="text-xs text-muted">Otomatis memasangkan mata kuliah kurikulum sesuai prodi, angkatan, dan jalur kelas aktif.</span>
@@ -74,7 +74,7 @@
             </label>
             <label class="flex items-start gap-2.5 cursor-pointer">
                 <input type="hidden" name="activate_now" value="0">
-                <input type="checkbox" name="activate_now" value="1" class="mt-0.5 size-4 accent-primary" @checked(old('activate_now', true))>
+                <input type="checkbox" name="activate_now" value="1" class="mt-0.5 size-4 accent-primary" @checked($periodFormErrors ? old('activate_now', true) : true)>
                 <span>
                     <strong class="block text-ink">Langsung jadikan semester aktif</strong>
                     <span class="text-xs text-muted">Semester sebelumnya tetap tersimpan dan bisa diaktifkan kembali kapan saja.</span>
@@ -133,33 +133,33 @@
                 </x-alert>
             @endif
 
-            <x-field label="Nama semester &amp; tahun akademik" name="name" for="period-edit-name" required>
+            <x-field label="Nama semester &amp; tahun akademik" name="name" for="period-edit-name" :error-key="$periodEditErrors ? 'name' : '__ignore_pe_name'" required>
                 <input id="period-edit-name" type="text" name="name" x-model="name" required
                        class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
             </x-field>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <x-field label="Mulai kuliah" name="start_date" for="period-edit-start" required>
+                <x-field label="Mulai kuliah" name="start_date" for="period-edit-start" :error-key="$periodEditErrors ? 'start_date' : '__ignore_pe_start'" required>
                     <input id="period-edit-start" type="date" name="start_date" x-model="startDate" required
                            class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                 </x-field>
-                <x-field label="Akhir kuliah" name="end_date" for="period-edit-end" required>
+                <x-field label="Akhir kuliah" name="end_date" for="period-edit-end" :error-key="$periodEditErrors ? 'end_date' : '__ignore_pe_end'" required>
                     <input id="period-edit-end" type="date" name="end_date" x-model="endDate" required
                            class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                 </x-field>
-                <x-field label="Mulai UTS (opsional)" name="uts_start" for="period-edit-uts-start">
+                <x-field label="Mulai UTS (opsional)" name="uts_start" for="period-edit-uts-start" :error-key="$periodEditErrors ? 'uts_start' : '__ignore_pe_uts_start'">
                     <input id="period-edit-uts-start" type="date" name="uts_start" x-model="utsStart"
                            class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                 </x-field>
-                <x-field label="Selesai UTS (opsional)" name="uts_end" for="period-edit-uts-end">
+                <x-field label="Selesai UTS (opsional)" name="uts_end" for="period-edit-uts-end" :error-key="$periodEditErrors ? 'uts_end' : '__ignore_pe_uts_end'">
                     <input id="period-edit-uts-end" type="date" name="uts_end" x-model="utsEnd"
                            class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                 </x-field>
-                <x-field label="Mulai UAS (opsional)" name="uas_start" for="period-edit-uas-start">
+                <x-field label="Mulai UAS (opsional)" name="uas_start" for="period-edit-uas-start" :error-key="$periodEditErrors ? 'uas_start' : '__ignore_pe_uas_start'">
                     <input id="period-edit-uas-start" type="date" name="uas_start" x-model="uasStart"
                            class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                 </x-field>
-                <x-field label="Selesai UAS (opsional)" name="uas_end" for="period-edit-uas-end">
+                <x-field label="Selesai UAS (opsional)" name="uas_end" for="period-edit-uas-end" :error-key="$periodEditErrors ? 'uas_end' : '__ignore_pe_uas_end'">
                     <input id="period-edit-uas-end" type="date" name="uas_end" x-model="uasEnd"
                            class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                 </x-field>
@@ -206,12 +206,12 @@
                 </x-alert>
             @endif
 
-            <x-field label="Tanggal" name="date" for="exception-edit-date" required>
+            <x-field label="Tanggal" name="date" for="exception-edit-date" :error-key="$exceptionEditErrors ? 'date' : '__ignore_ee_date'" required>
                 <input id="exception-edit-date" type="date" name="date" x-model="date" required
                        class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
             </x-field>
 
-            <x-field label="Jenis" name="type" for="exception-edit-type" required>
+            <x-field label="Jenis" name="type" for="exception-edit-type" :error-key="$exceptionEditErrors ? 'type' : '__ignore_ee_type'" required>
                 <select id="exception-edit-type" name="type" x-model="type"
                         class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                     <option value="holiday">Hari libur</option>
@@ -219,7 +219,7 @@
                 </select>
             </x-field>
 
-            <x-field label="Keterangan" name="note" for="exception-edit-note">
+            <x-field label="Keterangan" name="note" for="exception-edit-note" :error-key="$exceptionEditErrors ? 'note' : '__ignore_ee_note'">
                 <input id="exception-edit-note" type="text" name="note" x-model="note" maxlength="120" placeholder="Contoh: Hari Raya Idul Fitri"
                        class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
             </x-field>
@@ -281,6 +281,8 @@
             </ul>
             <div class="mt-3">
                 <a href="{{ route('admin.academic.calendar.template') }}"
+                   data-native
+                   download
                    class="inline-flex items-center gap-1.5 rounded-control border border-primary/30 bg-surface px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-white transition">
                     <i data-lucide="file-spreadsheet" class="size-3.5" aria-hidden="true"></i>
                     <span>Unduh Templat Excel (.xlsx)</span>
@@ -288,7 +290,7 @@
             </div>
         </div>
 
-        <x-field label="Pilih berkas Excel (.xlsx / .xls) atau CSV" name="file" for="calendar-import-file" required>
+        <x-field label="Pilih berkas Excel (.xlsx / .xls) atau CSV" name="file" for="calendar-import-file" :error-key="$importCalendarErrors ? 'file' : '__ignore_ci_file'" required>
             <input id="calendar-import-file" type="file" name="file" accept=".xlsx,.xls,.csv" required
                    class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-primary-soft file:px-3 file:py-1 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary hover:file:text-white cursor-pointer">
         </x-field>

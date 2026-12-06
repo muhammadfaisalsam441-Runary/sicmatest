@@ -32,6 +32,8 @@ use Throwable;
  */
 class AcademicCalendarSpreadsheetService
 {
+    private const int MAX_EXCEPTION_RANGE_DAYS = 90;
+
     public function __construct(
         private ScheduleBlockBuilder $blockBuilder,
     ) {}
@@ -190,7 +192,23 @@ class AcademicCalendarSpreadsheetService
      */
     public function import(UploadedFile $file, ?Period $activePeriod = null): array
     {
-        $spreadsheet = IOFactory::load($file->getRealPath());
+        try {
+            $realPath = $file->getRealPath();
+            if (! is_string($realPath) || $realPath === '') {
+                throw new \RuntimeException('Path berkas unggahan tidak valid.');
+            }
+            $spreadsheet = IOFactory::load($realPath);
+        } catch (Throwable) {
+            return [
+                'periods_created' => 0,
+                'periods_updated' => 0,
+                'exceptions_created' => 0,
+                'exceptions_updated' => 0,
+                'skipped' => 0,
+                'affected_period_ids' => [],
+                'errors' => ['Berkas tidak dapat dibaca. Pastikan format Excel/CSV valid dan tidak rusak.'],
+            ];
+        }
 
         $periodWorksheet = null;
         $holidayWorksheet = null;
@@ -263,19 +281,36 @@ class AcademicCalendarSpreadsheetService
                         continue;
                     }
 
-                    $utsStart = $this->parseOptionalDateInRange($this->pickColumn($row, ['mulai_uts', 'uts_start']), $startDate, $endDate);
-                    $utsEnd = $this->parseOptionalDateInRange($this->pickColumn($row, ['selesai_uts', 'uts_end']), $startDate, $endDate);
-                    $uasStart = $this->parseOptionalDateInRange($this->pickColumn($row, ['mulai_uas', 'uas_start']), $startDate, $endDate);
-                    $uasEnd = $this->parseOptionalDateInRange($this->pickColumn($row, ['selesai_uas', 'uas_end']), $startDate, $endDate);
+                    $rawUtsStart = $this->pickColumn($row, ['mulai_uts', 'uts_start']);
+                    $rawUtsEnd = $this->pickColumn($row, ['selesai_uts', 'uts_end']);
+                    $rawUasStart = $this->pickColumn($row, ['mulai_uas', 'uas_start']);
+                    $rawUasEnd = $this->pickColumn($row, ['selesai_uas', 'uas_end']);
+
+                    [$utsStartStr, $utsEndStr] = $this->resolveExamRange(
+                        $rawUtsStart,
+                        $rawUtsEnd,
+                        $startDate,
+                        $endDate,
+                        "Sheet Kalender baris {$lineNo} ({$name}): tanggal UTS",
+                        $errors,
+                    );
+                    [$uasStartStr, $uasEndStr] = $this->resolveExamRange(
+                        $rawUasStart,
+                        $rawUasEnd,
+                        $startDate,
+                        $endDate,
+                        "Sheet Kalender baris {$lineNo} ({$name}): tanggal UAS",
+                        $errors,
+                    );
 
                     $payload = [
                         'name' => $name,
                         'start_date' => $startDate->toDateString(),
                         'end_date' => $endDate->toDateString(),
-                        'uts_start' => $utsStart?->toDateString(),
-                        'uts_end' => ($utsEnd !== null && $utsStart !== null && $utsEnd->greaterThanOrEqualTo($utsStart)) ? $utsEnd->toDateString() : null,
-                        'uas_start' => $uasStart?->toDateString(),
-                        'uas_end' => ($uasEnd !== null && $uasStart !== null && $uasEnd->greaterThanOrEqualTo($uasStart)) ? $uasEnd->toDateString() : null,
+                        'uts_start' => $utsStartStr,
+                        'uts_end' => $utsEndStr,
+                        'uas_start' => $uasStartStr,
+                        'uas_end' => $uasEndStr,
                     ];
 
                     $lookupKey = Str::lower(Str::squish($name));
@@ -283,6 +318,13 @@ class AcademicCalendarSpreadsheetService
 
                     if ($existing !== null) {
                         $existing->update($payload);
+                        $alignedEffectiveFrom = now()->startOfDay()->max($startDate)->min($endDate)->toDateString();
+                        $existing->scheduleVersions()
+                            ->whereIn('status', [ScheduleVersionStatus::Draft, ScheduleVersionStatus::Ready])
+                            ->where(fn ($query) => $query
+                                ->whereDate('effective_from', '<', $startDate->toDateString())
+                                ->orWhereDate('effective_from', '>', $endDate->toDateString()))
+                            ->update(['effective_from' => $alignedEffectiveFrom]);
                         $periodsUpdated++;
                         $affectedPeriodIds[$existing->id] = true;
                     } else {
@@ -342,6 +384,13 @@ class AcademicCalendarSpreadsheetService
                     $untilDate = $this->parseDate($untilRaw) ?? $startDate;
                     if ($untilDate->lessThan($startDate)) {
                         $untilDate = $startDate;
+                    }
+
+                    if ($startDate->diffInDays($untilDate) > self::MAX_EXCEPTION_RANGE_DAYS) {
+                        $errors[] = "Sheet Hari Libur baris {$lineNo}: rentang tanggal melebihi batas maksimal ".self::MAX_EXCEPTION_RANGE_DAYS.' hari.';
+                        $skipped++;
+
+                        continue;
                     }
 
                     $type = $this->parseExceptionType((string) $this->pickColumn($row, ['jenis', 'type']));
@@ -579,6 +628,45 @@ class AcademicCalendarSpreadsheetService
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /**
+     * Validasi pasangan tanggal mulai/selesai ujian agar tidak tersimpan parsial atau diam-diam terbuang.
+     *
+     * @param  list<string>  $errors
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function resolveExamRange(
+        mixed $rawStart,
+        mixed $rawEnd,
+        CarbonImmutable $periodStart,
+        CarbonImmutable $periodEnd,
+        string $contextLabel,
+        array &$errors,
+    ): array {
+        $hasStart = $rawStart !== null && trim((string) $rawStart) !== '';
+        $hasEnd = $rawEnd !== null && trim((string) $rawEnd) !== '';
+
+        if (! $hasStart && ! $hasEnd) {
+            return [null, null];
+        }
+
+        if (! $hasStart || ! $hasEnd) {
+            $errors[] = "{$contextLabel} tidak lengkap (harus mengisi tanggal mulai dan selesai) sehingga diabaikan.";
+
+            return [null, null];
+        }
+
+        $parsedStart = $this->parseOptionalDateInRange($rawStart, $periodStart, $periodEnd);
+        $parsedEnd = $this->parseOptionalDateInRange($rawEnd, $periodStart, $periodEnd);
+
+        if ($parsedStart === null || $parsedEnd === null || $parsedEnd->lessThan($parsedStart)) {
+            $errors[] = "{$contextLabel} tidak valid atau di luar rentang kuliah sehingga diabaikan.";
+
+            return [null, null];
+        }
+
+        return [$parsedStart->toDateString(), $parsedEnd->toDateString()];
     }
 
     private function parseOptionalDateInRange(mixed $value, CarbonImmutable $start, CarbonImmutable $end): ?CarbonImmutable

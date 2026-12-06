@@ -346,7 +346,7 @@
                 </div>
 
                 <div class="max-h-56 overflow-x-auto overflow-y-auto rounded-lg border border-border custom-scrollbar">
-                    <table class="w-full border-collapse text-left text-xs">
+                    <table class="w-full text-left text-xs">
                         <thead class="sticky top-0 z-10 border-b border-border bg-page text-[11px] font-semibold text-muted">
                             <tr>
                                 <th class="w-8 px-2 py-1.5 text-center">
@@ -366,7 +366,7 @@
                         </thead>
                         <tbody class="divide-y divide-border">
                             <template x-for="cls in classes" :key="cls.source_id">
-                                <tr class="transition" :class="cls.already_exists ? 'bg-page/50 opacity-60' : (cls.selected ? 'bg-primary-soft/15' : 'hover:bg-page/40')">
+                                <tr :class="cls.already_exists ? 'sicma-row-static bg-page/50 opacity-60' : (cls.selected ? 'sicma-row-selected' : '')">
                                     {{-- Checkbox --}}
                                     <td class="px-2 py-1.5 text-center">
                                         <input type="checkbox"

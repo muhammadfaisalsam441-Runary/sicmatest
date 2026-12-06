@@ -76,6 +76,7 @@
          data-closure-impact="{{ session()->has('closure_impact') ? 'true' : 'false' }}"
          data-open-add="{{ request()->boolean('tambah') ? 'true' : 'false' }}"
          :data-editing="(editMode || formModalOpen || closureModalOpen || deleteModalOpen || reopenModalOpen || batchFacilityModalOpen || batchCapacityModalOpen || selectedIds.length > 0) ? 'true' : null"
+         :data-bulk-editing="editMode ? 'true' : null"
          x-on:sicma:navigated.document="if (! $event.detail?.failed && $el.dataset.closureImpact !== 'true' && ($event.detail?.fromForm || $el.dataset.openAdd !== 'true')) { formModalOpen = false; closureModalOpen = false; showImpactPreview = false; deleteModalOpen = false; reopenModalOpen = false; batchFacilityModalOpen = false; batchCapacityModalOpen = false; editMode = false }">
         <x-page-header title="Data ruang"
                        :subtitle="($periodName ? $periodName.' — ' : '').$totalRooms.' ruang terdaftar'">
@@ -211,7 +212,7 @@
                         <span x-text="editMode ? 'Tutup Edit Massal' : 'Edit Massal'"></span>
                     </button>
                 </x-slot:headerActions>
-                <table class="w-full border-collapse text-left text-sm">
+                <table class="w-full text-left text-sm">
                     <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
                         <tr>
                             <th scope="col" class="w-10 px-4 py-3 text-center">
@@ -246,9 +247,8 @@
                             @endphp
 
                             <tr @class([
-                                'border-b border-border transition hover:bg-primary-soft/20',
                                 'bg-danger-soft/20' => $rowHasError,
-                            ]) :class="{ 'bg-primary-soft/30': selectedIds.map(Number).includes({{ $room->id }}) }">
+                            ]) :class="{ 'sicma-row-selected': selectedIds.map(Number).includes({{ $room->id }}) }">
                                 {{-- Checkbox --}}
                                 <td class="px-4 py-3 text-center">
                                     <input type="checkbox"

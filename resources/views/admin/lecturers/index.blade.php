@@ -69,6 +69,7 @@
              @endif
          "
          :data-editing="(editMode || formModalOpen || batchTargetModalOpen || importModalOpen || selectedIds.length > 0) ? 'true' : null"
+         :data-bulk-editing="editMode ? 'true' : null"
          x-on:sicma:navigated.document="if (! $event.detail?.failed) { formModalOpen = false; batchTargetModalOpen = false; importModalOpen = false; editMode = false }">
         <x-page-header title="Data dosen dari jadwal" :subtitle="$period ? $period->name.' — '.$total.' dosen terdaftar' : $total.' dosen terdaftar'">
             <x-slot:actions>
@@ -215,7 +216,7 @@
                         <span x-text="editMode ? 'Tutup Edit Massal' : 'Edit Massal'"></span>
                     </button>
                 </x-slot:headerActions>
-                <table class="w-full border-collapse text-left text-sm">
+                <table class="w-full text-left text-sm">
                     <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
                         <tr>
                             <th scope="col" class="w-10 px-4 py-3 text-center">
@@ -289,9 +290,8 @@
                             @endphp
 
                             <tr @class([
-                                'border-b border-border transition hover:bg-primary-soft/20',
                                 'bg-danger-soft/20' => $rowHasError,
-                            ]) :class="{ 'bg-primary-soft/30': selectedIds.includes({{ $lecturer->id }}) }">
+                            ]) :class="{ 'sicma-row-selected': selectedIds.includes({{ $lecturer->id }}) }">
                                 {{-- Checkbox --}}
                                 <td class="px-4 py-3 text-center">
                                     <input type="checkbox"

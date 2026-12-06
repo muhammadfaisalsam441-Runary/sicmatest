@@ -10,7 +10,7 @@
          aria-label="{{ $ariaLabel }}"
          tabindex="0"
          @class(['overflow-x-auto custom-scrollbar focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary', $maxHeight => $sticky, 'overflow-y-auto' => $sticky])>
-        <table class="w-full border-collapse text-left text-sm">
+        <table class="w-full text-left text-sm">
             @if (count($headers) > 0)
                 <thead @class(['border-b border-border bg-page text-xs font-semibold text-muted', 'sticky top-0 z-10' => $sticky])>
                     <tr>

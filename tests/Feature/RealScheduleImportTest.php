@@ -41,7 +41,7 @@ test('CSV jadwal jurusan terimpor tanpa galat dan kuliah gabungan menjadi satu s
 
     expect($draft->sessions()->count())->toBe(362)
         ->and($draft->sessions()->has('participants', '>', 1)->count())->toBe(2)
-        // Bentrok PTIK ULANG 2025 kini direlaksasi oleh aturan kelas mengulang (isRepeat), sehingga tersisa LECTURER_CONFLICT (Alifya NFH hari Rabu).
+        // Bentrok PTIK ULANG 2025 & batas harian PTIK ULANG 2023 direlaksasi (isRepeat), sehingga tersisa LECTURER_CONFLICT (Alifya NFH hari Rabu) dan 2 CLASS_DAILY_LIMIT_EXCEEDED (TEKOM E 2026 Rabu & TEKOM E 2025 Selasa).
         ->and(ScheduleIssue::query()->whereBelongsTo($draft, 'version')->blocking()->pluck('code')->sort()->values()->all())
-        ->toBe(['LECTURER_CONFLICT']);
+        ->toBe(['CLASS_DAILY_LIMIT_EXCEEDED', 'CLASS_DAILY_LIMIT_EXCEEDED', 'LECTURER_CONFLICT']);
 });

@@ -70,6 +70,8 @@ class SchedulerService
         'ROOM_CONFLICT',
         'LECTURER_CONFLICT',
         'CLASS_CONFLICT',
+        'CLASS_DAILY_LIMIT_EXCEEDED',
+        'CLASS_DAILY_LOAD_HIGH',
         'RESERVATION_CONFLICT',
         'ROOM_CLOSED',
         'LEADERSHIP_THURSDAY',
@@ -661,6 +663,12 @@ class SchedulerService
             ->unique()
             ->values()
             ->all();
+        $electiveClasses = $allSessions->flatMap->participants
+            ->filter(fn (ClassGroup $class): bool => ClassGroup::isElectiveClass($class->name))
+            ->pluck('id')
+            ->unique()
+            ->values()
+            ->all();
         $repeatTitleCounts = $this->repeatClassTitleCounts($allSessions);
 
         return [
@@ -683,6 +691,9 @@ class SchedulerService
             'leaders' => $lecturers->filter(fn ($lecturer): bool => $lecturer->leadershipTerms->contains(fn ($term): bool => $term->valid_from->toDateString() <= $to->toDateString()
                 && ($term->valid_to === null || $term->valid_to->toDateString() >= $from->toDateString())))->pluck('id')->values()->all(),
             'repeat_classes' => $repeatClasses,
+            'elective_classes' => $electiveClasses,
+            'max_class_sessions_per_day' => (int) config('sicma.scheduler.max_sessions_per_class_per_day', 3),
+            'ideal_class_sessions_per_day' => (int) config('sicma.scheduler.ideal_sessions_per_class_per_day', 2),
             'unavailable' => LecturerAvailability::query()
                 ->whereBelongsTo($period)
                 ->where('type', AvailabilityType::Unavailable)

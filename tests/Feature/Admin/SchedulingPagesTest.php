@@ -2758,3 +2758,38 @@ test('draf manual dan susun otomatis mendukung semester baru dari penawaran sert
         ->assertSee('dari penawaran semester')
         ->assertDontSee('dasar v?');
 });
+
+test('tab aturan menampilkan batas beban harian kelas dan halaman inspeksi menampilkan label temuan beban harian', function () {
+    $this->actingAs($this->admin)
+        ->get(route('admin.academic.index', ['tab' => 'aturan']))
+        ->assertOk()
+        ->assertSee('Maksimal 3 mata kuliah per hari untuk kelas reguler');
+
+    $draft = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Draft]);
+    $regular = ClassGroup::factory()->create(['name' => 'PTIK A 2025', 'student_count' => 30]);
+    $room = Room::factory()->create(['capacity' => 50]);
+
+    foreach ([
+        [450, 550],
+        [550, 650],
+        [650, 750],
+        [800, 900],
+    ] as [$start, $end]) {
+        $session = ScheduleSession::factory()->for($draft, 'version')->create([
+            'room_id' => $room->id,
+            'day_of_week' => 1,
+            'start_minute' => $start,
+            'end_minute' => $end,
+        ]);
+        $session->participants()->attach($regular->id);
+        $session->lecturers()->attach(Lecturer::factory()->create()->id, ['role' => 'lead']);
+    }
+
+    app(ScheduleValidator::class)->validate($draft);
+
+    $this->actingAs($this->admin)
+        ->get(route('admin.drafts.inspect', $draft))
+        ->assertOk()
+        ->assertSee('Beban harian kelas melebihi batas')
+        ->assertSee('PTIK A 2025 memiliki 4 mata kuliah pada hari Senin WITA (batas maksimal 3 MK/hari).');
+});

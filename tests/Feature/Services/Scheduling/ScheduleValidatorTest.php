@@ -364,3 +364,138 @@ test('lecturerLoad menghitung semua sesi tanpa penawaran dan menyelaraskan beban
 
     expect(issueCodes($draftJoint->fresh()))->toBe(['LOAD_EXCEEDED']);
 });
+
+test('empat mata kuliah di hari sama untuk kelas reguler atau konsentrasi wajib memicu CLASS_DAILY_LIMIT_EXCEEDED', function () {
+    $regular = ClassGroup::factory()->create(['name' => 'TEKOM SC-C 2024', 'student_count' => 30]);
+    $room = Room::factory()->create(['capacity' => 50]);
+
+    expect($regular->isElective())->toBeFalse()
+        ->and($regular->isExemptFromDailyLimit())->toBeFalse();
+
+    foreach ([
+        [450, 550],
+        [550, 650],
+        [650, 750],
+        [800, 900],
+    ] as [$start, $end]) {
+        draftSession(
+            $this->draft,
+            ['room_id' => $room->id, 'day_of_week' => 1, 'start_minute' => $start, 'end_minute' => $end],
+            [$regular],
+            [Lecturer::factory()->create()],
+        );
+    }
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft->fresh());
+    $dailyErrors = $issues->where('code', 'CLASS_DAILY_LIMIT_EXCEEDED')->values();
+
+    expect($dailyErrors)->toHaveCount(1)
+        ->and($dailyErrors->first()->severity)->toBe(IssueSeverity::Error)
+        ->and($dailyErrors->first()->session_ids)->toHaveCount(4)
+        ->and($dailyErrors->first()->message)->toContain('TEKOM SC-C 2024 memiliki 4 mata kuliah pada hari Senin WITA (batas maksimal 3 MK/hari).')
+        ->and($issues->where('code', 'CLASS_DAILY_LOAD_HIGH'))->toHaveCount(0);
+});
+
+test('tiga mata kuliah di hari sama untuk kelas reguler memicu peringatan CLASS_DAILY_LOAD_HIGH tanpa masalah wajib', function () {
+    $regular = ClassGroup::factory()->create(['name' => 'TEKOM A 2025', 'student_count' => 30]);
+    $room = Room::factory()->create(['capacity' => 50]);
+
+    foreach ([
+        [450, 550],
+        [550, 650],
+        [650, 750],
+    ] as [$start, $end]) {
+        draftSession(
+            $this->draft,
+            ['room_id' => $room->id, 'day_of_week' => 2, 'start_minute' => $start, 'end_minute' => $end],
+            [$regular],
+            [Lecturer::factory()->create()],
+        );
+    }
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft->fresh());
+
+    expect($issues->where('severity', IssueSeverity::Error))->toHaveCount(0)
+        ->and($issues->where('code', 'CLASS_DAILY_LOAD_HIGH'))->toHaveCount(1)
+        ->and($issues->firstWhere('code', 'CLASS_DAILY_LOAD_HIGH')->severity)->toBe(IssueSeverity::Warning)
+        ->and($issues->firstWhere('code', 'CLASS_DAILY_LOAD_HIGH')->session_ids)->toHaveCount(3)
+        ->and($issues->firstWhere('code', 'CLASS_DAILY_LOAD_HIGH')->message)->toContain('TEKOM A 2025 memiliki 3 mata kuliah pada hari Selasa WITA (disarankan maksimal 2 MK/hari).');
+});
+
+test('kelas pilihan dan kelas mengulang dikecualikan dari batas beban mata kuliah harian', function () {
+    $elective = ClassGroup::factory()->create(['name' => 'PTIK Pilihan A 2024', 'student_count' => 25]);
+    $repeat = ClassGroup::factory()->create(['name' => 'PTIK ULANG 2025', 'student_count' => 20]);
+    $room = Room::factory()->create(['capacity' => 50]);
+
+    expect(ClassGroup::isElectiveClass('PTIK Pilihan A 2024'))->toBeTrue()
+        ->and(ClassGroup::isElectiveClass('TEKOM Pilihan B 2024'))->toBeTrue()
+        ->and(ClassGroup::isElectiveClass('TEKOM SC-C 2024'))->toBeFalse()
+        ->and($elective->isExemptFromDailyLimit())->toBeTrue()
+        ->and($repeat->isExemptFromDailyLimit())->toBeTrue();
+
+    foreach ([
+        [450, 550],
+        [550, 650],
+        [650, 750],
+        [800, 900],
+    ] as [$start, $end]) {
+        draftSession(
+            $this->draft,
+            ['room_id' => $room->id, 'day_of_week' => 1, 'start_minute' => $start, 'end_minute' => $end],
+            [$elective],
+            [Lecturer::factory()->create()],
+        );
+        draftSession(
+            $this->draft,
+            ['room_id' => Room::factory()->create(['capacity' => 50])->id, 'day_of_week' => 2, 'start_minute' => $start, 'end_minute' => $end],
+            [$repeat],
+            [Lecturer::factory()->create()],
+        );
+    }
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft->fresh());
+
+    expect($issues)->toHaveCount(0);
+});
+
+test('dua mata kuliah sebelum UTS dan dua mata kuliah setelah UTS pada hari sama tidak dihitung empat mata kuliah', function () {
+    $regular = ClassGroup::factory()->create(['name' => 'PTIK A 2025', 'student_count' => 30]);
+    $room = Room::factory()->create(['capacity' => 50]);
+
+    foreach ([
+        [SessionPhase::BeforeUts, 450, 550],
+        [SessionPhase::BeforeUts, 550, 650],
+        [SessionPhase::AfterUts, 450, 550],
+        [SessionPhase::AfterUts, 550, 650],
+    ] as [$phase, $start, $end]) {
+        draftSession(
+            $this->draft,
+            ['room_id' => $room->id, 'day_of_week' => 3, 'start_minute' => $start, 'end_minute' => $end, 'phase' => $phase],
+            [$regular],
+            [Lecturer::factory()->create()],
+        );
+    }
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft->fresh());
+
+    expect($issues)->toHaveCount(0);
+});
+
+test('sesi Full yang memicu batas harian hanya menghasilkan satu temuan per hari dan dunia lebih berat menekan peringatan dunia lain', function () {
+    $regular = ClassGroup::factory()->create(['name' => 'PTIK B 2025', 'student_count' => 30]);
+    $room = Room::factory()->create(['capacity' => 50]);
+
+    // 3 sesi Full + 1 sesi BeforeUts pada hari yang sama:
+    // before = 4 (> max 3) -> Error, after = 3 (> ideal 2) -> tidak boleh memicu CLASS_DAILY_LOAD_HIGH terpisah.
+    $fullOne = draftSession($this->draft, ['room_id' => $room->id, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 550, 'phase' => SessionPhase::Full], [$regular], [Lecturer::factory()->create()]);
+    $fullTwo = draftSession($this->draft, ['room_id' => $room->id, 'day_of_week' => 1, 'start_minute' => 550, 'end_minute' => 650, 'phase' => SessionPhase::Full], [$regular], [Lecturer::factory()->create()]);
+    $fullThree = draftSession($this->draft, ['room_id' => $room->id, 'day_of_week' => 1, 'start_minute' => 650, 'end_minute' => 750, 'phase' => SessionPhase::Full], [$regular], [Lecturer::factory()->create()]);
+    $beforeExtra = draftSession($this->draft, ['room_id' => $room->id, 'day_of_week' => 1, 'start_minute' => 800, 'end_minute' => 900, 'phase' => SessionPhase::BeforeUts], [$regular], [Lecturer::factory()->create()]);
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft->fresh());
+    $dailyErrors = $issues->where('code', 'CLASS_DAILY_LIMIT_EXCEEDED')->values();
+
+    expect($dailyErrors)->toHaveCount(1)
+        ->and($dailyErrors->first()->session_ids)->toBe([$fullOne->id, $fullTwo->id, $fullThree->id, $beforeExtra->id])
+        ->and($issues->where('code', 'CLASS_DAILY_LOAD_HIGH'))->toHaveCount(0);
+});

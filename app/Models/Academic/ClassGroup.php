@@ -48,6 +48,30 @@ class ClassGroup extends Model
     }
 
     /**
+     * Deteksi apakah nama kelas merupakan kelas pilihan/peminatan/elektif (mis. "PTIK Pilihan A 2024", "TEKOM Pilihan B 2024").
+     */
+    public static function isElectiveClass(?string $name): bool
+    {
+        return $name !== null && preg_match('/\b(PILIHAN|PEMINATAN|ELEKTIF)\b/i', $name) === 1;
+    }
+
+    /**
+     * Apakah kelas ini merupakan kelas pilihan/peminatan/elektif.
+     */
+    public function isElective(): bool
+    {
+        return static::isElectiveClass($this->name);
+    }
+
+    /**
+     * Apakah kelas ini dikecualikan dari batas beban mata kuliah harian (mengulang atau pilihan).
+     */
+    public function isExemptFromDailyLimit(): bool
+    {
+        return $this->isRepeat() || $this->isElective();
+    }
+
+    /**
      * Bentuk kode dasar kelas dengan batas panjang tertentu tanpa menggandakan tahun angkatan.
      */
     public static function baseCode(string $name, ?int $cohortYear = null, int $maxLength = self::MAX_CODE_LENGTH): string

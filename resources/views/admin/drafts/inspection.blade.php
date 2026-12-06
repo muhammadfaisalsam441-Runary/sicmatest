@@ -19,6 +19,8 @@
             'ROOM_CONFLICT' => 'Bentrok ruang',
             'LECTURER_CONFLICT' => 'Bentrok dosen',
             'CLASS_CONFLICT' => 'Bentrok kelas',
+            'CLASS_DAILY_LIMIT_EXCEEDED' => 'Beban harian kelas melebihi batas',
+            'CLASS_DAILY_LOAD_HIGH' => 'Kepadatan harian kelas tinggi (3 MK/hari)',
             'LEADERSHIP_THURSDAY' => 'Pimpinan terjadwal Kamis',
             'CAPACITY_EXCEEDED' => 'Kapasitas ruang kurang',
             'UNVERIFIED_LECTURER' => 'Dosen belum terverifikasi',

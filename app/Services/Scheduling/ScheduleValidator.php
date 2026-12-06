@@ -59,6 +59,7 @@ class ScheduleValidator
             ->merge($this->sourceConsistency($version))
             ->merge($this->incomplete($version->sessions))
             ->merge($this->conflicts($version->sessions))
+            ->merge($this->classDailyLoad($version->sessions))
             ->merge($this->leadershipThursday($version))
             ->merge($this->availability($version))
             ->merge($this->capacity($version->sessions))
@@ -289,6 +290,117 @@ class ScheduleValidator
                         $name = $classGroup?->name ?? 'Kelas';
                         $findings->push($this->finding('CLASS_CONFLICT', IssueSeverity::Error, [$a->id, $b->id], "{$name} punya dua sesi pada {$when}."));
                     }
+                }
+            }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Beban mata kuliah harian per kelas pada dunia Sebelum/Setelah UTS (kelas mengulang & pilihan dikecualikan).
+     *
+     * @param  Collection<int, ScheduleSession>  $sessions
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function classDailyLoad(Collection $sessions): Collection
+    {
+        $scheduled = $sessions->filter(fn (ScheduleSession $session): bool => $session->mode !== SessionMode::Unscheduled
+            && $session->day_of_week !== null
+            && $session->start_minute !== null
+            && $session->end_minute !== null);
+
+        if ($scheduled->isEmpty()) {
+            return collect();
+        }
+
+        $maxPerDay = max(1, (int) config('sicma.scheduler.max_sessions_per_class_per_day', 3));
+        $idealPerDay = max(1, (int) config('sicma.scheduler.ideal_sessions_per_class_per_day', 2));
+
+        /** @var array<int, array<int, array{class: ClassGroup, worlds: array{before: array<int, int>, after: array<int, int>}}>> $byClassAndDay */
+        $byClassAndDay = [];
+
+        foreach ($scheduled as $session) {
+            $worlds = match ($session->phase) {
+                SessionPhase::BeforeUts => ['before'],
+                SessionPhase::AfterUts => ['after'],
+                SessionPhase::Full => ['before', 'after'],
+            };
+
+            $day = (int) $session->day_of_week;
+
+            foreach ($session->participants->unique('id') as $participant) {
+                if ($participant->isExemptFromDailyLimit()) {
+                    continue;
+                }
+
+                $classId = $participant->id;
+
+                if (! isset($byClassAndDay[$classId][$day])) {
+                    $byClassAndDay[$classId][$day] = [
+                        'class' => $participant,
+                        'worlds' => ['before' => [], 'after' => []],
+                    ];
+                }
+
+                foreach ($worlds as $world) {
+                    $byClassAndDay[$classId][$day]['worlds'][$world][$session->id] = $session->id;
+                }
+            }
+        }
+
+        $findings = collect();
+
+        foreach ($byClassAndDay as $days) {
+            foreach ($days as $day => $entry) {
+                $className = $entry['class']->name;
+                $dayName = Wita::dayName($day);
+
+                $exceedingIds = [];
+                $exceedingMax = 0;
+                $highIds = [];
+                $highMax = 0;
+
+                foreach ($entry['worlds'] as $sessionIds) {
+                    $count = count($sessionIds);
+
+                    if ($count > $maxPerDay) {
+                        $exceedingMax = max($exceedingMax, $count);
+                        foreach ($sessionIds as $id) {
+                            $exceedingIds[$id] = $id;
+                        }
+                    } elseif ($count > $idealPerDay) {
+                        $highMax = max($highMax, $count);
+                        foreach ($sessionIds as $id) {
+                            $highIds[$id] = $id;
+                        }
+                    }
+                }
+
+                if ($exceedingMax > 0) {
+                    $sortedIds = array_values($exceedingIds);
+                    sort($sortedIds);
+
+                    $findings->push($this->finding(
+                        'CLASS_DAILY_LIMIT_EXCEEDED',
+                        IssueSeverity::Error,
+                        $sortedIds,
+                        "{$className} memiliki {$exceedingMax} mata kuliah pada hari {$dayName} WITA (batas maksimal {$maxPerDay} MK/hari).",
+                    ));
+
+                    continue;
+                }
+
+                if ($highMax > 0) {
+                    $sortedIds = array_values($highIds);
+                    sort($sortedIds);
+
+                    $findings->push($this->finding(
+                        'CLASS_DAILY_LOAD_HIGH',
+                        IssueSeverity::Warning,
+                        $sortedIds,
+                        "{$className} memiliki {$highMax} mata kuliah pada hari {$dayName} WITA (disarankan maksimal {$idealPerDay} MK/hari).",
+                    ));
                 }
             }
         }

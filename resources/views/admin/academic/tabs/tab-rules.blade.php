@@ -12,6 +12,7 @@
                     <div class="flex flex-col gap-1">
                         <h2 class="text-lg font-semibold">Hari &amp; jam kuliah (slot)</h2>
                         <p class="text-sm font-semibold text-primary">Perkuliahan hanya Senin–Jumat. Sabtu dan Minggu tidak digunakan untuk jadwal kuliah. Khusus hari Jumat pukul 12.00–13.10 WITA tidak ada perkuliahan.</p>
+                        <p class="text-xs text-muted">Batas beban harian kelas: Maksimal {{ config('sicma.scheduler.max_sessions_per_class_per_day', 3) }} mata kuliah per hari untuk kelas reguler (&ge; {{ (int) config('sicma.scheduler.max_sessions_per_class_per_day', 3) + 1 }} MK/hari dilarang; target ideal 1–{{ config('sicma.scheduler.ideal_sessions_per_class_per_day', 2) }} MK/hari; kelas pilihan/peminatan dan mengulang dikecualikan).</p>
                     </div>
                     <form method="POST" action="{{ route('admin.academic.slots.update', $period) }}" class="flex flex-col gap-4">
                         @csrf

@@ -1109,3 +1109,73 @@ test('susun otomatis berjalan dari penawaran dan pembagian SKS tanpa jadwal awal
         ->and($sessionA->participants->pluck('id')->all())->toBe([$this->ptikB->id])
         ->and($sessionA->lecturers->pluck('id')->sort()->values()->all())->toBe(collect([$lecturerA->id, $lecturerB->id])->sort()->values()->all());
 });
+
+test('snapshot menyertakan elective_classes serta batas beban harian kelas dan cakupan terdampak mendeteksi CLASS_DAILY_LIMIT_EXCEEDED', function () {
+    $electiveClass = ClassGroup::factory()->create(['name' => 'PTIK Pilihan A 2024', 'student_count' => 25]);
+    $regularClass = ClassGroup::factory()->create(['name' => 'TEKOM A 2025', 'student_count' => 30]);
+    $otherClass = ClassGroup::factory()->create(['name' => 'PTIK C 2025', 'student_count' => 30]);
+
+    $draft = ScheduleVersion::factory()->for($this->period)->create([
+        'version_no' => 3,
+        'status' => ScheduleVersionStatus::Draft,
+        'effective_from' => '2026-09-01',
+        'lock_version' => 0,
+    ]);
+
+    $electiveSession = ScheduleSession::factory()->for($draft, 'version')->create([
+        'title' => 'Kapita Selekta',
+        'room_id' => $this->room->id,
+        'day_of_week' => 3,
+        'start_minute' => 450,
+        'end_minute' => 550,
+    ]);
+    $electiveSession->participants()->sync([$electiveClass->id]);
+
+    $overloadedIds = [];
+    foreach ([
+        [450, 550],
+        [550, 650],
+        [650, 750],
+        [800, 900],
+    ] as $index => [$start, $end]) {
+        $session = ScheduleSession::factory()->for($draft, 'version')->create([
+            'title' => 'Mata Kuliah '.($index + 1),
+            'room_id' => $this->room->id,
+            'day_of_week' => 1,
+            'start_minute' => $start,
+            'end_minute' => $end,
+        ]);
+        $session->participants()->sync([$regularClass->id]);
+        $session->lecturers()->sync([Lecturer::factory()->create()->id => ['role' => 'lead']]);
+        $overloadedIds[] = $session->id;
+    }
+
+    $safeSession = ScheduleSession::factory()->for($draft, 'version')->create([
+        'title' => 'Sesi Aman',
+        'room_id' => $this->room->id,
+        'day_of_week' => 2,
+        'start_minute' => 450,
+        'end_minute' => 550,
+    ]);
+    $safeSession->participants()->sync([$otherClass->id]);
+
+    app(ScheduleValidator::class)->validate($draft);
+
+    expect($draft->issues()->where('code', 'CLASS_DAILY_LIMIT_EXCEEDED')->count())->toBe(1);
+
+    $scheduler = app(SchedulerService::class);
+    $fullSnapshot = $scheduler->snapshot($draft, ['type' => 'semester'], 15);
+
+    expect($fullSnapshot['elective_classes'])->toBe([$electiveClass->id])
+        ->and($fullSnapshot['max_class_sessions_per_day'])->toBe(3)
+        ->and($fullSnapshot['ideal_class_sessions_per_day'])->toBe(2);
+
+    $readiness = $scheduler->readiness($this->period, ['type' => 'terdampak'], $draft);
+    $affectedSnapshot = $scheduler->snapshot($draft, ['type' => 'terdampak'], 15);
+
+    expect($readiness['errors'])->toBe([])
+        ->and($readiness['in_scope'])->toBe(4)
+        ->and($readiness['fixed'])->toBe(2)
+        ->and(collect($affectedSnapshot['sessions'])->pluck('id')->sort()->values()->all())->toBe($overloadedIds)
+        ->and($affectedSnapshot['fixed'])->toHaveCount(2);
+});

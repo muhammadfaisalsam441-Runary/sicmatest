@@ -98,6 +98,8 @@ return [
             'start' => 720, // 12:00 WITA
             'end' => 790,   // 13:10 WITA
         ],
+        'max_sessions_per_class_per_day' => 3,
+        'ideal_sessions_per_class_per_day' => 2,
     ],
 
     'polling_seconds' => 30,

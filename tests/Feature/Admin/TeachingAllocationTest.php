@@ -598,4 +598,23 @@ class TeachingAllocationTest extends TestCase
         $this->assertSame(3.0, $summary[$leader->id]['assigned']);
         $this->assertSame(9.0, $summary[$regular->id]['assigned']);
     }
+
+    public function test_teaching_tabs_hide_phase_tab_and_allocation_preview_uses_concise_copy(): void
+    {
+        $this->actingAs($this->admin)
+            ->get(route('admin.teaching.index'))
+            ->assertOk()
+            ->assertSee('Penugasan Dosen &amp; SKS', false)
+            ->assertSee('Bagi Beban Otomatis')
+            ->assertDontSee('Atur Fase Pertemuan (UTS/UAS)');
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview'))
+            ->assertOk()
+            ->assertSee('Penugasan Dosen &amp; SKS', false)
+            ->assertSee('Bagi Beban Otomatis')
+            ->assertSee('Mode Pembagian')
+            ->assertDontSee('Atur Fase Pertemuan (UTS/UAS)')
+            ->assertDontSee('Semua mode menampilkan pratinjau terlebih dahulu');
+    }
 }

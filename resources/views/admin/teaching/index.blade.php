@@ -45,7 +45,6 @@
             <x-tabs size="sm" :items="[
                 ['label' => 'Penugasan Dosen & SKS', 'href' => route('admin.teaching.index'), 'active' => true],
                 ['label' => 'Bagi Beban Otomatis', 'href' => route('admin.teaching.allocation.preview'), 'active' => false],
-                ['label' => 'Atur Fase Pertemuan (UTS/UAS)', 'href' => route('admin.teaching.phases.preview'), 'active' => false],
             ]" />
         @endif
 
@@ -175,7 +174,7 @@
                 <x-slot:headerActions>
                     <x-table-density-toggle />
                 </x-slot:headerActions>
-                <table class="w-full border-collapse text-left text-sm">
+                <table class="w-full text-left text-sm">
                     <thead class="sticky top-0 z-10 border-b border-border bg-page text-xs font-semibold text-muted">
                         <tr>
                             <th scope="col" class="w-10 px-3 py-3 text-center">

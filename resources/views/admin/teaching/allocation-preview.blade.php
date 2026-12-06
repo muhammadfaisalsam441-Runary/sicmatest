@@ -46,7 +46,7 @@
         $overMaxAfter = collect($plan['loads'])->filter(fn ($load) => $load['max'] !== null && $load['after'] > $load['max'])->count();
     @endphp
     <div class="flex flex-col gap-5">
-        <x-page-header title="Pratinjau Pembagian Beban Dosen" :subtitle="$period->name">
+        <x-page-header title="Bagi Beban Otomatis" :subtitle="$period->name">
             <x-slot:actions>
                 <x-button variant="secondary" :href="route('admin.teaching.index')">Kembali</x-button>
                 <x-button variant="secondary" icon="refresh-cw" :href="$refreshUrl" data-native>Hitung Ulang</x-button>
@@ -60,19 +60,15 @@
         <x-tabs :items="[
             ['label' => 'Penugasan Dosen & SKS', 'href' => route('admin.teaching.index'), 'active' => false],
             ['label' => 'Bagi Beban Otomatis', 'href' => route('admin.teaching.allocation.preview'), 'active' => true],
-            ['label' => 'Atur Fase Pertemuan (UTS/UAS)', 'href' => route('admin.teaching.phases.preview'), 'active' => false],
         ]" />
 
         {{-- Panel Pemilihan Mode & Opsi Mitra --}}
         <x-card class="flex flex-col gap-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                    <h2 class="text-sm font-semibold text-ink">Pilih Mode Pembagian Otomatis</h2>
-                    <p class="mt-0.5 text-xs text-muted">Semua mode menampilkan pratinjau terlebih dahulu — data di database baru berubah setelah Anda menekan tombol Terapkan.</p>
-                </div>
-                <span class="inline-flex items-center gap-1.5 rounded-full bg-page px-3 py-1 text-xs font-medium text-muted border border-border">
+                <h2 class="text-sm font-semibold text-ink">Mode Pembagian</h2>
+                <span title="Penugasan terkunci selalu dilindungi" class="inline-flex items-center gap-1.5 rounded-full border border-border bg-page px-3 py-1 text-xs font-medium text-muted">
                     <i data-lucide="lock" class="size-3.5 text-primary" aria-hidden="true"></i>
-                    <span>{{ $lockedCount }} penugasan terkunci (selalu dilindungi)</span>
+                    <span>{{ $lockedCount }} terkunci</span>
                 </span>
             </div>
 
@@ -92,7 +88,7 @@
                             <x-status-badge variant="primary">Aktif</x-status-badge>
                         @endif
                     </div>
-                    <p class="text-xs text-muted">Pertahankan susunan dosen saat ini, isi kelas yang masih kosong, rampingkan tim &gt;2 dosen, dan ratakan ketimpangan SKS antar dosen.</p>
+                    <p class="text-xs text-muted">Isi kelas kosong dan ratakan SKS tanpa mereset.</p>
                 </a>
 
                 <a href="{{ $rebuildUrl }}"
@@ -104,68 +100,106 @@
                     <div class="flex items-center justify-between gap-2">
                         <span class="flex items-center gap-2 text-sm font-semibold text-ink">
                             <i data-lucide="sparkles" class="size-4 text-primary" aria-hidden="true"></i>
-                            <span>Susun Ulang dari Awal (Buat Baru)</span>
+                            <span>Susun Ulang dari Awal</span>
                         </span>
                         @if ($isRebuild)
                             <x-status-badge variant="primary">Aktif</x-status-badge>
                         @endif
                     </div>
-                    <p class="text-xs text-muted">Reset penugasan yang tidak dikunci, lalu bagi ulang Pengampu &amp; Mitra dari nol secara serentak dan proporsional sesuai target SKS.</p>
+                    <p class="text-xs text-muted">Bagi ulang semua penugasan tak terkunci dari nol.</p>
                 </a>
             </div>
 
-            <form method="GET" action="{{ route('admin.teaching.allocation.preview') }}" class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-border bg-page px-3.5 py-2.5">
+            <form method="GET" action="{{ route('admin.teaching.allocation.preview') }}" class="flex items-center rounded-control border border-border bg-page px-3.5 py-2.5">
                 <input type="hidden" name="mode" value="{{ $activeMode }}">
                 <input type="hidden" name="fill_partners" value="0">
-                <label class="flex items-center gap-2.5 cursor-pointer text-sm text-ink">
+                <label class="flex items-center gap-2.5 cursor-pointer text-sm font-medium text-ink">
                     <input type="checkbox"
                            name="fill_partners"
                            value="1"
                            class="size-4 accent-primary"
                            onchange="this.form.requestSubmit()"
                            @checked($fillPartnersChecked)>
-                    <span>
-                        @if ($isRebuild)
-                            <strong class="font-medium">Bentuk tim 1 Pengampu + 1 Mitra</strong>
-                            <span class="block text-xs text-muted">Setiap kelas akan diisi maksimal 2 dosen (Pengampu &amp; Mitra) bila tersedia dosen layak dengan kapasitas SKS.</span>
-                        @else
-                            <strong class="font-medium">Lengkapi Dosen Mitra untuk kelas yang masih Tunggal</strong>
-                            <span class="block text-xs text-muted">Otomatis menambahkan 1 Mitra pada kelas yang baru memiliki Pengampu (maks. 1 Pengampu + 1 Mitra).</span>
-                        @endif
-                    </span>
+                    <span>{{ $isRebuild ? 'Bentuk tim 1 Pengampu + 1 Mitra' : 'Lengkapi Dosen Mitra untuk kelas Tunggal' }}</span>
                 </label>
-                <x-button type="submit" variant="secondary" size="sm" icon="refresh-cw">Perbarui Pratinjau</x-button>
             </form>
         </x-card>
 
         @if ($isRebuild && $replacedCount > 0 && $assignCount > 0)
             <x-alert variant="warning" title="Mode Susun Ulang dari Awal aktif">
-                Pratinjau ini akan mengganti <strong>{{ $replacedCount }} penugasan yang tidak dikunci</strong> dengan <strong>{{ $assignCount }} penugasan baru</strong> yang lebih merata.
-                @if ($lockedCount > 0)
-                    Sebanyak <strong>{{ $lockedCount }} penugasan terkunci (gembok)</strong> tetap dipertahankan apa adanya.
-                @else
-                    Bila ada kelas yang dosennya tidak ingin berubah, kunci dulu lewat ikon gembok di tab Penugasan Dosen &amp; SKS.
-                @endif
+                Akan mengganti <strong>{{ $replacedCount }} penugasan tak terkunci</strong> dengan <strong>{{ $assignCount }} penugasan baru</strong>.@if ($lockedCount > 0) {{ $lockedCount }} penugasan terkunci dipertahankan.@endif
             </x-alert>
         @elseif ($isRebuild && $replacedCount > 0 && $assignCount === 0)
             <x-alert variant="danger" title="Susun Ulang dari Awal tidak dapat diterapkan">
-                Tidak ada penugasan baru yang dapat diisi untuk menggantikan <strong>{{ $replacedCount }} penugasan tak terkunci</strong>. Lengkapi daftar mata kuliah diampu, status verifikasi, serta target dan maksimum SKS dosen di Data Dosen terlebih dahulu.
+                Tidak ada penugasan baru yang dapat menggantikan <strong>{{ $replacedCount }} penugasan tak terkunci</strong>. Periksa keahlian, verifikasi, dan batas SKS di Data Dosen.
             </x-alert>
         @endif
 
         {{-- Ringkasan Pratinjau & Statistik Cepat --}}
-        <x-card>
-            <h2 class="font-semibold text-ink">
-                @if ($summaryParts !== [])
-                    {{ implode(' · ', $summaryParts) }}
-                @else
-                    0 penugasan kelas diusulkan pindah dosen
-                @endif
-            </h2>
+        <x-card class="flex flex-col gap-3">
+            @if ($hasActionableChanges)
+                <form method="POST"
+                      action="{{ route('admin.teaching.allocation.apply') }}"
+                      class="flex flex-col gap-3"
+                      @if ($isRebuild && $replacedCount > 0) x-data="{ confirmingRebuild: false }" @endif>
+                    @csrf
+                    <input type="hidden" name="fingerprint" value="{{ $plan['fingerprint'] }}">
+                    <input type="hidden" name="mode" value="{{ $activeMode }}">
+                    <input type="hidden" name="fill_partners" value="{{ $fillPartnersChecked ? 1 : 0 }}">
 
-            <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <h2 class="font-semibold text-ink">
+                            @if ($summaryParts !== [])
+                                {{ implode(' · ', $summaryParts) }}
+                            @else
+                                0 penugasan kelas diusulkan pindah dosen
+                            @endif
+                        </h2>
+
+                        @if ($isRebuild && $replacedCount > 0)
+                            <div x-show="!confirmingRebuild">
+                                <x-button type="button" icon="check" x-on:click="confirmingRebuild = true">
+                                    Terapkan Susunan Baru
+                                </x-button>
+                            </div>
+                        @else
+                            <x-button type="submit" icon="check">
+                                {{ $isRebuild ? 'Terapkan Susunan Baru' : 'Terapkan Pembagian Beban' }}
+                            </x-button>
+                        @endif
+                    </div>
+
+                    @if ($isRebuild && $replacedCount > 0)
+                        <div x-show="confirmingRebuild" x-cloak class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-warning/40 bg-warning-soft/50 p-3.5">
+                            <p class="text-sm text-ink">
+                                Yakin ingin mengganti <strong>{{ $replacedCount }} penugasan tak terkunci</strong> dengan <strong>{{ $assignCount }} penugasan baru</strong>?@if ($lockedCount > 0) {{ $lockedCount }} penugasan terkunci dipertahankan.@endif
+                            </p>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <x-button type="button" variant="secondary" size="sm" x-on:click="confirmingRebuild = false">Batal</x-button>
+                                <x-button type="submit" size="sm" icon="check">Ya, Terapkan Susunan Baru</x-button>
+                            </div>
+                        </div>
+                    @endif
+                </form>
+            @else
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <h2 class="font-semibold text-ink">
+                        @if ($summaryParts !== [])
+                            {{ implode(' · ', $summaryParts) }}
+                        @else
+                            0 penugasan kelas diusulkan pindah dosen
+                        @endif
+                    </h2>
+                </div>
+            @endif
+
+            @error('fingerprint')
+                <p class="font-medium text-danger" role="alert">{{ $message }}</p>
+            @enderror
+
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div class="rounded-control border border-border bg-page px-3.5 py-2.5">
-                    <div class="text-xs text-muted">Komposisi Kelas (Saat ini → Setelah)</div>
+                    <div class="text-xs text-muted">Komposisi Kelas</div>
                     <div class="mt-1 text-sm font-semibold text-ink">
                         Tim {{ $stats['before_team'] ?? 0 }} → <span class="text-primary">{{ $stats['after_team'] ?? 0 }}</span>
                         <span class="mx-1 text-muted">·</span>
@@ -177,7 +211,7 @@
                     </div>
                 </div>
                 <div class="rounded-control border border-border bg-page px-3.5 py-2.5">
-                    <div class="text-xs text-muted">Rentang SKS Dosen (Min – Maks)</div>
+                    <div class="text-xs text-muted">Rentang SKS</div>
                     <div class="mt-1 text-sm font-semibold text-ink">
                         @if (($stats['before_min_sks'] ?? null) !== null)
                             {{ $stats['before_min_sks'] }}–{{ $stats['before_max_sks'] }}
@@ -195,60 +229,25 @@
                     </div>
                 </div>
                 <div class="rounded-control border border-border bg-page px-3.5 py-2.5">
-                    <div class="text-xs text-muted">Dosen Melebihi Maksimum SKS</div>
+                    <div class="text-xs text-muted">Melebihi Maks. SKS</div>
                     <div class="mt-1 text-sm font-semibold text-ink">
                         {{ $overMaxBefore }} saat ini → <span @class(['text-danger' => $overMaxAfter > 0, 'text-success' => $overMaxAfter === 0])>{{ $overMaxAfter }} setelah diterapkan</span>
                     </div>
                 </div>
             </div>
 
-            <p class="mt-3 text-sm font-medium text-ink">Dosen melebihi maksimum {{ $overMaxBefore }} saat ini, menjadi {{ $overMaxAfter }} setelah usulan diterapkan.</p>
-
             @if ($plan['affected_sessions'] > 0)
-                <p class="mt-2 text-sm text-muted">Penerapan akan membuat draf jadwal baru dari v{{ $plan['base_version_no'] }} untuk memperbarui tim pada {{ $plan['affected_sessions'] }} sesi terkait. Tinjau bentrok jadwal pada draf tersebut sebelum menetapkannya.</p>
+                <p class="text-sm text-muted">Penerapan membuat draf jadwal baru dari v{{ $plan['base_version_no'] }} untuk {{ $plan['affected_sessions'] }} sesi terkait.</p>
             @endif
-            @error('fingerprint')
-                <p class="mt-3 font-medium text-danger" role="alert">{{ $message }}</p>
-            @enderror
-            @if ($hasActionableChanges)
-                <form method="POST"
-                      action="{{ route('admin.teaching.allocation.apply') }}"
-                      class="mt-4"
-                      @if ($isRebuild && $replacedCount > 0) x-data="{ confirmingRebuild: false }" @endif>
-                    @csrf
-                    <input type="hidden" name="fingerprint" value="{{ $plan['fingerprint'] }}">
-                    <input type="hidden" name="mode" value="{{ $activeMode }}">
-                    <input type="hidden" name="fill_partners" value="{{ $fillPartnersChecked ? 1 : 0 }}">
-                    @if ($isRebuild && $replacedCount > 0)
-                        <div x-show="!confirmingRebuild">
-                            <x-button type="button" icon="check" x-on:click="confirmingRebuild = true">
-                                Terapkan Susunan Baru
-                            </x-button>
-                        </div>
-                        <div x-show="confirmingRebuild" x-cloak class="flex flex-col gap-3 rounded-control border border-warning/40 bg-warning-soft/50 p-3.5">
-                            <p class="text-sm text-ink">
-                                Yakin ingin mengganti <strong>{{ $replacedCount }} penugasan tak terkunci</strong> dengan <strong>{{ $assignCount }} penugasan baru</strong>?
-                                @if ($lockedCount > 0)
-                                    Sebanyak {{ $lockedCount }} penugasan terkunci tetap dipertahankan.
-                                @endif
-                            </p>
-                            <div class="flex flex-wrap items-center gap-2">
-                                <x-button type="button" variant="secondary" size="sm" x-on:click="confirmingRebuild = false">Batal</x-button>
-                                <x-button type="submit" size="sm" icon="check">Ya, Terapkan Susunan Baru</x-button>
-                            </div>
-                        </div>
-                    @else
-                        <x-button type="submit" icon="check">
-                            {{ $isRebuild ? 'Terapkan Susunan Baru' : 'Terapkan Pembagian Beban' }}
-                        </x-button>
-                    @endif
-                </form>
-            @elseif ($isRebuild && $replacedCount > 0 && $assignCount === 0)
-                <p class="mt-3 text-sm text-danger">Penghapusan massal diblokir otomatis karena 0 penugasan baru dapat diisi. Periksa keahlian, status verifikasi, serta target &amp; maksimum SKS dosen di Data Dosen.</p>
-            @elseif ($emptyOfferingsCount > 0)
-                <p class="mt-3 text-sm text-ink">Terdapat {{ $emptyOfferingsCount }} penawaran kelas yang belum memiliki dosen pengampu, namun belum dapat diisi otomatis. Pastikan daftar mata kuliah diampu, status terverifikasi, serta target &amp; maksimum SKS dosen sudah terisi di Data Dosen.</p>
-            @else
-                <p class="mt-3 text-sm text-ink">Belum ditemukan pemindahan maupun perampingan yang memperbaiki pembagian dengan kelayakan, batas SKS, dan kunci saat ini. Periksa daftar mata kuliah serta target dosen di Data Dosen.</p>
+
+            @if (! $hasActionableChanges)
+                @if ($isRebuild && $replacedCount > 0 && $assignCount === 0)
+                    <p class="text-sm text-danger">Penghapusan massal diblokir karena 0 penugasan baru dapat diisi; periksa keahlian, verifikasi, dan batas SKS di Data Dosen.</p>
+                @elseif ($emptyOfferingsCount > 0)
+                    <p class="text-sm text-ink">Terdapat {{ $emptyOfferingsCount }} penawaran kelas yang belum memiliki dosen pengampu, namun belum dapat diisi otomatis; periksa keahlian, verifikasi, dan batas SKS di Data Dosen.</p>
+                @else
+                    <p class="text-sm text-ink">Belum ada pemindahan atau perampingan yang memperbaiki pembagian saat ini.</p>
+                @endif
             @endif
         </x-card>
 

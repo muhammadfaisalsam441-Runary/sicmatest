@@ -6,14 +6,19 @@ use App\Enums\RoomType;
 use App\Enums\ScheduleSource;
 use App\Enums\ScheduleVersionStatus;
 use App\Enums\SessionMode;
+use App\Enums\SessionPhase;
 use App\Enums\SolverStatus;
+use App\Enums\TeachingRole;
 use App\Exceptions\DomainException;
 use App\Jobs\RunScheduleOptimization;
 use App\Models\Academic\ClassGroup;
+use App\Models\Academic\Course;
+use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
 use App\Models\Lecturer\LeadershipTerm;
 use App\Models\Lecturer\Lecturer;
 use App\Models\Lecturer\LecturerAvailability;
+use App\Models\Lecturer\TeachingAssignment;
 use App\Models\Room\Room;
 use App\Models\Room\RoomBlock;
 use App\Models\Scheduling\OptimizationJob;
@@ -1024,4 +1029,83 @@ test('kelas mengulang PTIK U 21 mendapat profil ulang_senior dan dapat dijadwalk
     expect($readiness['warnings'])->not->toContain(
         'Terdapat 1 bentrok bawaan pada sesi di luar cakupan yang akan terbawa ke draf baru. Gunakan cakupan "Seluruh semester" atau "Bagian terdampak" agar bentrok tersebut ikut ditata ulang.'
     );
+});
+
+test('susun otomatis berjalan dari penawaran dan pembagian SKS tanpa jadwal awal lalu membentuk draf v1', function () {
+    config(['sicma.scheduler.run_mode' => 'sync']);
+
+    $this->period->update(['is_active' => false]);
+    $newPeriod = Period::factory()->create([
+        'name' => 'Genap 2026/2027',
+        'is_active' => true,
+        'start_date' => '2026-09-01',
+        'end_date' => '2027-06-30',
+        'uts_start' => '2026-12-10',
+        'uts_end' => '2026-12-20',
+    ]);
+    foreach ([['I', 450, 500], ['II', 500, 550], ['III', 550, 600], ['IV', 600, 650], ['V', 650, 700], ['VI', 700, 750]] as [$label, $start, $end]) {
+        $newPeriod->timeSlots()->create(['label' => $label, 'start_minute' => $start, 'end_minute' => $end]);
+    }
+
+    $scheduler = app(SchedulerService::class);
+
+    // Belum ada versi jadwal DAN belum ada penawaran -> ditolak.
+    expect($scheduler->readiness($newPeriod, ['type' => 'semester'])['errors'])
+        ->toContain('Belum ada jadwal resmi, draf, atau penawaran perkuliahan sebagai dasar. Buat penawaran perkuliahan di Data Akademik atau impor jadwal lebih dulu.');
+
+    $courseA = Course::factory()->create(['name' => 'Basis Data', 'sks' => 3]);
+    $courseB = Course::factory()->create(['name' => 'Pemrograman Web', 'sks' => 2]);
+    $lecturerA = Lecturer::factory()->create();
+    $lecturerB = Lecturer::factory()->create();
+
+    $offeringA = CourseOffering::factory()->for($newPeriod)->for($courseA)->for($this->ptikB)->create();
+    TeachingAssignment::factory()->for($offeringA)->for($lecturerA)->create([
+        'role' => TeachingRole::Lead,
+        'phase' => SessionPhase::BeforeUts,
+        'credited_sks' => 1.5,
+    ]);
+    TeachingAssignment::factory()->for($offeringA)->for($lecturerB)->create([
+        'role' => TeachingRole::Partner,
+        'phase' => SessionPhase::AfterUts,
+        'credited_sks' => 1.5,
+    ]);
+
+    $offeringB = CourseOffering::factory()->for($newPeriod)->for($courseB)->for($this->tekomC)->create();
+    TeachingAssignment::factory()->for($offeringB)->for($lecturerB)->create([
+        'role' => TeachingRole::Lead,
+        'phase' => SessionPhase::Full,
+        'credited_sks' => 2.0,
+    ]);
+
+    $readiness = $scheduler->readiness($newPeriod, ['type' => 'semester']);
+    expect($readiness['errors'])->toBe([])
+        ->and($readiness['in_scope'])->toBe(2)
+        ->and($readiness['fixed'])->toBe(0);
+
+    $job = $scheduler->start($newPeriod, ['type' => 'semester', 'label' => 'Susunan Awal Semester'], 60, $this->admin);
+
+    expect($job->schedule_version_id)->toBeNull()
+        ->and($job->status)->toBe(OptimizationJobStatus::Finished)
+        ->and($job->solver_status)->toBe(SolverStatus::Feasible)
+        ->and($job->scope['source_mode'])->toBe('offerings')
+        ->and($job->scope['period_id'])->toBe($newPeriod->id)
+        ->and($job->result['draft_version_no'])->toBe(1)
+        ->and($job->result['placed'])->toBe(2);
+
+    $draft = ScheduleVersion::query()->findOrFail($job->result['draft_version_id']);
+    expect($draft->version_no)->toBe(1)
+        ->and($draft->source)->toBe(ScheduleSource::Generated)
+        ->and($draft->label)->toBe('Susunan Awal Semester')
+        ->and($draft->based_on_version_id)->toBeNull()
+        ->and($draft->sessions()->count())->toBe(2);
+
+    $sessionA = $draft->sessions()->with(['lecturers', 'participants'])->where('course_offering_id', $offeringA->id)->firstOrFail();
+    expect($sessionA->mode)->toBe(SessionMode::Offline)
+        ->and($sessionA->phase)->toBe(SessionPhase::Full)
+        ->and($sessionA->day_of_week)->not->toBeNull()
+        ->and($sessionA->start_minute)->not->toBeNull()
+        ->and($sessionA->end_minute - $sessionA->start_minute)->toBe(150)
+        ->and($sessionA->room_id)->not->toBeNull()
+        ->and($sessionA->participants->pluck('id')->all())->toBe([$this->ptikB->id])
+        ->and($sessionA->lecturers->pluck('id')->sort()->values()->all())->toBe(collect([$lecturerA->id, $lecturerB->id])->sort()->values()->all());
 });

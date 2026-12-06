@@ -7,10 +7,12 @@ use App\Enums\ScheduleSource;
 use App\Enums\ScheduleVersionStatus;
 use App\Enums\SessionMode;
 use App\Enums\SessionPhase;
+use App\Enums\TeachingRole;
 use App\Exceptions\DomainException;
 use App\Models\Academic\ClassGroup;
 use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
+use App\Models\Lecturer\Lecturer;
 use App\Models\Lecturer\TeachingAssignment;
 use App\Models\Room\Room;
 use App\Models\Room\RoomBlock;
@@ -18,6 +20,7 @@ use App\Models\Scheduling\ScheduleSession;
 use App\Models\Scheduling\ScheduleVersion;
 use App\Services\Account\AuditLogger;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -230,6 +233,136 @@ class ScheduleDraftService
                 $copy->participants()->sync($session->participants->pluck('id'));
                 $copy->lecturers()->sync($session->lecturers->mapWithKeys(fn ($lecturer): array => [$lecturer->id => ['role' => $lecturer->pivot->role]]));
                 $map[$session->id] = $copy->id;
+            }
+        });
+
+        return $map;
+    }
+
+    /**
+     * Buat draf baru langsung dari penawaran perkuliahan & pembagian SKS semester aktif.
+     */
+    public function createFromOfferings(Period $period, ScheduleSource $source, ?string $label = null): ScheduleVersion
+    {
+        $draft = DB::transaction(function () use ($period, $source, $label): ScheduleVersion {
+            $draft = $this->create($period, $source, null, $label);
+            $this->populateSessionsFromOfferings($period, $draft);
+
+            return $draft;
+        });
+
+        $this->validator->validate($draft->fresh());
+
+        return $draft->fresh();
+    }
+
+    /**
+     * Bangun representasi sesi awal di memori dari penawaran perkuliahan periode (tanpa menulis ke basis data).
+     *
+     * @return Collection<int, ScheduleSession>
+     */
+    public function buildVirtualSessionsFromOfferings(Period $period): Collection
+    {
+        $offerings = $period->courseOfferings()
+            ->with(['course', 'classGroup', 'teachingAssignments.lecturer.leadershipTerms'])
+            ->orderBy('id')
+            ->get();
+
+        $sessions = collect();
+
+        foreach ($offerings as $offering) {
+            if ($offering->course === null || $offering->classGroup === null) {
+                continue;
+            }
+
+            $session = new ScheduleSession([
+                'course_offering_id' => $offering->id,
+                'title' => $offering->course->name,
+                'mode' => SessionMode::Unscheduled,
+                'day_of_week' => null,
+                'start_minute' => null,
+                'end_minute' => null,
+                'room_id' => null,
+                'phase' => $this->resolveOfferingPhase($offering->teachingAssignments),
+                'source_raw' => null,
+                'is_locked' => false,
+            ]);
+            $session->id = $offering->id;
+            $session->setRelation('courseOffering', $offering);
+            $session->setRelation('participants', collect([$offering->classGroup]));
+
+            $lecturers = $offering->teachingAssignments
+                ->sortBy(fn (TeachingAssignment $assignment): array => [
+                    $assignment->role === TeachingRole::Lead ? 0 : 1,
+                    $assignment->id,
+                ])
+                ->filter(fn (TeachingAssignment $assignment): bool => $assignment->lecturer !== null)
+                ->unique('lecturer_id')
+                ->map(function (TeachingAssignment $assignment) use ($session): Lecturer {
+                    $lecturer = clone $assignment->lecturer;
+                    $lecturer->setRelation(
+                        'pivot',
+                        Pivot::fromAttributes($session, ['role' => $assignment->role->value], 'session_lecturers', true),
+                    );
+
+                    return $lecturer;
+                })
+                ->values();
+
+            $session->setRelation('lecturers', $lecturers);
+            $sessions->push($session);
+        }
+
+        return $sessions;
+    }
+
+    /**
+     * Isi sesi awal (belum terjadwal) ke draf dari penawaran perkuliahan periode.
+     *
+     * @return array<int, int> Peta id penawaran → id sesi yang dibuat.
+     */
+    public function populateSessionsFromOfferings(Period $period, ScheduleVersion $draft): array
+    {
+        $map = [];
+
+        DB::transaction(function () use ($period, $draft, &$map): void {
+            $offerings = $period->courseOfferings()
+                ->with(['course', 'classGroup', 'teachingAssignments'])
+                ->orderBy('id')
+                ->get();
+
+            foreach ($offerings as $offering) {
+                if ($offering->course === null || $offering->classGroup === null) {
+                    continue;
+                }
+
+                $session = $draft->sessions()->create([
+                    'course_offering_id' => $offering->id,
+                    'title' => $offering->course->name,
+                    'mode' => SessionMode::Unscheduled,
+                    'day_of_week' => null,
+                    'start_minute' => null,
+                    'end_minute' => null,
+                    'room_id' => null,
+                    'phase' => $this->resolveOfferingPhase($offering->teachingAssignments),
+                    'is_locked' => false,
+                ]);
+
+                $session->participants()->sync([$offering->class_group_id]);
+
+                $lecturerSync = $offering->teachingAssignments
+                    ->sortBy(fn (TeachingAssignment $assignment): array => [
+                        $assignment->role === TeachingRole::Lead ? 0 : 1,
+                        $assignment->id,
+                    ])
+                    ->unique('lecturer_id')
+                    ->mapWithKeys(fn (TeachingAssignment $assignment): array => [
+                        $assignment->lecturer_id => ['role' => $assignment->role->value],
+                    ])
+                    ->all();
+
+                $session->lecturers()->sync($lecturerSync);
+                $map[$offering->id] = $session->id;
             }
         });
 
@@ -699,13 +832,7 @@ class ScheduleDraftService
 
                 foreach ($offeringSessions as $session) {
                     if ($isSingleSession) {
-                        $targetPhase = $assignments->isEmpty()
-                            ? SessionPhase::Full
-                            : (function () use ($assignments): SessionPhase {
-                                $uniquePhases = $assignments->pluck('phase')->unique()->values();
-
-                                return $uniquePhases->count() === 1 ? $uniquePhases->first() : SessionPhase::Full;
-                            })();
+                        $targetPhase = $this->resolveOfferingPhase($assignments);
 
                         if ($session->phase !== $targetPhase) {
                             $session->phase = $targetPhase;
@@ -734,6 +861,20 @@ class ScheduleDraftService
                 $this->validator->validate($draft->fresh());
             }
         }
+    }
+
+    /**
+     * @param  Collection<int, TeachingAssignment>  $assignments
+     */
+    private function resolveOfferingPhase(Collection $assignments): SessionPhase
+    {
+        if ($assignments->isEmpty()) {
+            return SessionPhase::Full;
+        }
+
+        $uniquePhases = $assignments->pluck('phase')->unique()->values();
+
+        return $uniquePhases->count() === 1 ? $uniquePhases->first() : SessionPhase::Full;
     }
 
     private function phasesOverlap(SessionPhase $a, SessionPhase $b): bool

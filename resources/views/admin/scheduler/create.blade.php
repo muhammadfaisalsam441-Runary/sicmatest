@@ -18,7 +18,9 @@
         $reopenLabelVersion = $isLabelDraftError && old('draft_id')
             ? $versions->firstWhere('id', (int) old('draft_id'))
             : null;
+        $hasSchedulerError = old('form') === 'auto_scheduler' && session('error');
         $openSchedulerModal = $readiness !== null
+            || $hasSchedulerError
             || $errors->hasAny(['scope', 'class_ids', 'class_ids.*', 'time_limit', 'strategy'])
             || ($errors->has('label') && ! $isLabelDraftError)
             || request()->boolean('susun')
@@ -38,7 +40,7 @@
                     <x-button variant="secondary" size="sm" icon="upload" x-data x-on:click="$dispatch('open-modal', 'import-schedule-modal')">
                         Impor Excel / CSV
                     </x-button>
-                    @if ($official || $activeDraft)
+                    @if ($official || $activeDraft || $offeringsCount > 0)
                         <form method="POST" action="{{ route('admin.drafts.store') }}">
                             @csrf
                             <x-button type="submit" variant="secondary" size="sm" icon="plus">Tambah Draf</x-button>
@@ -142,7 +144,9 @@
                 @endif
             @elseif ($versions->isEmpty())
                 <x-empty-state title="Belum ada draf jadwal"
-                               message="Mulai dengan menyusun otomatis, mengimpor file Excel/CSV, atau membuat draf manual dari jadwal resmi."
+                               :message="$offeringsCount > 0
+                                   ? 'Tersedia '.$offeringsCount.' penawaran perkuliahan semester aktif. Mulai dengan menyusun otomatis, membuat draf manual, atau mengimpor file Excel/CSV.'
+                                   : 'Mulai dengan menyusun otomatis, mengimpor file Excel/CSV, atau membuat draf manual dari jadwal resmi.'"
                                icon="calendar-days">
                     <div class="flex flex-wrap items-center justify-center gap-2.5">
                         <x-button size="sm" icon="sparkles" x-data x-on:click="$dispatch('open-modal', 'auto-scheduler-modal')">
@@ -151,7 +155,7 @@
                         <x-button variant="secondary" size="sm" icon="upload" x-data x-on:click="$dispatch('open-modal', 'import-schedule-modal')">
                             Impor Excel / CSV
                         </x-button>
-                        @if ($official)
+                        @if ($official || $offeringsCount > 0)
                             <form method="POST" action="{{ route('admin.drafts.store') }}">
                                 @csrf
                                 <x-button type="submit" variant="secondary" size="sm" icon="plus">Buat Draf Manual</x-button>
@@ -356,6 +360,22 @@
     @if ($period)
         <x-modal name="auto-scheduler-modal" title="Susun jadwal otomatis" width="max-w-4xl" :show="$openSchedulerModal">
             <div class="flex flex-col gap-5">
+                @if ($hasSchedulerError)
+                    <x-alert variant="danger" title="Penyusunan otomatis tidak dapat dimulai">
+                        {{ session('error') }}
+                    </x-alert>
+                @endif
+
+                @if ($base === null && $offeringsCount > 0)
+                    <x-alert variant="info" title="Menyusun langsung dari penawaran semester aktif">
+                        Belum ada draf atau jadwal resmi sebelumnya. Sistem akan membangun sesi awal dari {{ $offeringsCount }} penawaran mata kuliah dan pembagian SKS semester ini lalu menyusunnya menjadi draf baru.
+                    </x-alert>
+                @elseif ($base === null && $offeringsCount === 0)
+                    <x-alert variant="warning" title="Belum ada sumber jadwal">
+                        Belum ada draf, jadwal resmi, maupun penawaran perkuliahan pada semester aktif. Buat penawaran perkuliahan di Data Akademik atau impor jadwal Excel/CSV lebih dulu.
+                    </x-alert>
+                @endif
+
                 @if ($readiness)
                     <div class="flex flex-col gap-2.5 rounded-card border border-border bg-page/60 p-4">
                         <div class="flex flex-wrap items-center justify-between gap-2">

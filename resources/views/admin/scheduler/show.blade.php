@@ -15,7 +15,8 @@
     $draftId = $job->result['draft_version_id'] ?? null;
     $noChanges = ! $running && (bool) ($job->result['no_changes'] ?? false);
     $baseVersionId = $job->result['base_version_id'] ?? ($job->scope['base_version_id'] ?? null);
-    $baseVersionNo = $job->result['base_version_no'] ?? ($job->scope['base_version_no'] ?? '?');
+    $baseVersionNo = $job->result['base_version_no'] ?? ($job->scope['base_version_no'] ?? null);
+    $baseSubtitle = $baseVersionNo !== null ? 'dasar v'.$baseVersionNo : 'dari penawaran semester';
     $state = match (true) {
         $running => 'running',
         $job->status === OptimizationJobStatus::Cancelled => 'cancelled',
@@ -47,7 +48,7 @@
 @section('content')
     <div class="flex flex-col gap-6"
         @if ($running) x-data="statusPolling({ url: @js(route('admin.scheduler.status', $job)), interval: 3000, job: true, elapsed: {{ $job->started_at ? max(0, (int) $job->started_at->diffInSeconds(now())) : 0 }}, progress: @js($job->result['progress'] ?? ['stage' => $job->status === OptimizationJobStatus::Queued ? 'Menunggu antrean' : 'Menyiapkan kandidat', 'total' => $job->scope['in_scope'] ?? 0, 'placed' => 0]) })" @endif>
-        <x-page-header :title="$title" :subtitle="'Pekerjaan '.$code.' • '.$scopeLabel.' • '.$strategyLabel.' • dasar v'.$baseVersionNo.' • '.Wita::stamp($job->created_at)" />
+        <x-page-header :title="$title" :subtitle="'Pekerjaan '.$code.' • '.$scopeLabel.' • '.$strategyLabel.' • '.$baseSubtitle.' • '.Wita::stamp($job->created_at)" />
         <x-card padding="px-2.5 py-2" class="w-fit max-w-full"><x-schedule-steps :current="3" /></x-card>
         @include('admin.partials.scheduling-tabs')
 

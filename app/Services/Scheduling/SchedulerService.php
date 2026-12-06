@@ -106,7 +106,12 @@ class SchedulerService
     {
         $errors = [];
         $warnings = [];
-        $base ??= $this->baseVersion($period);
+
+        if ($base === null && ($scope['source_mode'] ?? null) !== 'offerings') {
+            $base = $this->baseVersion($period);
+        }
+
+        $usingOfferings = $base === null && $period->courseOfferings()->exists();
 
         if ($period->start_date === null || $period->end_date === null) {
             $errors[] = 'Lengkapi tanggal mulai dan akhir semester sebelum menyusun jadwal otomatis.';
@@ -114,8 +119,8 @@ class SchedulerService
             $errors[] = 'Rentang semester tidak valid atau sudah berakhir. Periksa kalender semester.';
         }
 
-        if ($base === null) {
-            $errors[] = 'Belum ada jadwal resmi atau draf sebagai dasar. Impor jadwal perkuliahan lebih dulu.';
+        if ($base === null && ! $usingOfferings) {
+            $errors[] = 'Belum ada jadwal resmi, draf, atau penawaran perkuliahan sebagai dasar. Buat penawaran perkuliahan di Data Akademik atau impor jadwal lebih dulu.';
         }
 
         if ($period->timeSlots()->doesntExist()) {
@@ -137,8 +142,10 @@ class SchedulerService
         $inScope = collect();
         $fixed = collect();
 
-        if ($base !== null && $errors === []) {
-            [$inScope, $fixed] = $this->partition($base, $scope);
+        if (($base !== null || $usingOfferings) && $errors === []) {
+            [$inScope, $fixed] = $base !== null
+                ? $this->partition($base, $scope)
+                : $this->partitionFromOfferings($period, $scope);
             if ($inScope->merge($fixed)->contains(fn (ScheduleSession $session): bool => $session->phase !== SessionPhase::Full)
                 && ($period->uts_start === null || $period->uts_end === null || $period->uts_end->lessThan($period->uts_start))) {
                 $errors[] = 'Lengkapi rentang UTS yang valid untuk membedakan sesi sebelum dan setelah UTS.';
@@ -147,7 +154,9 @@ class SchedulerService
             if ($inScope->isEmpty()) {
                 $errors[] = match ($scope['type']) {
                     'belum-terjadwal' => 'Tidak ada sesi yang belum terjadwal.',
-                    'terdampak' => 'Tidak ada sesi bermasalah pada '.($base->status === ScheduleVersionStatus::Official ? 'jadwal resmi' : 'draf v'.$base->version_no).'.',
+                    'terdampak' => 'Tidak ada sesi bermasalah pada '.($base === null
+                        ? 'penawaran perkuliahan semester ini'
+                        : ($base->status === ScheduleVersionStatus::Official ? 'jadwal resmi' : 'draf v'.$base->version_no)).'.',
                     default => 'Tidak ada sesi dalam cakupan ini.',
                 };
             }
@@ -214,7 +223,9 @@ class SchedulerService
                 throw new DomainException('DATA_INCOMPLETE', $readiness['errors'][0], ['errors' => $readiness['errors']]);
             }
 
-            $base ??= $this->baseVersion($period);
+            if ($base === null && ($scope['source_mode'] ?? null) !== 'offerings') {
+                $base = $this->baseVersion($period);
+            }
             $strategy = in_array($scope['strategy'] ?? null, [self::STRATEGY_PRESERVE, self::STRATEGY_FRESH], true)
                 ? $scope['strategy']
                 : self::STRATEGY_PRESERVE;
@@ -225,10 +236,15 @@ class SchedulerService
 
             if ($strategy === self::STRATEGY_FRESH) {
                 $existingFresh = OptimizationJob::query()
-                    ->where('schedule_version_id', $base->id)
+                    ->when(
+                        $base !== null,
+                        fn (Builder $query): Builder => $query->where('schedule_version_id', $base->id),
+                        fn (Builder $query): Builder => $query->whereNull('schedule_version_id'),
+                    )
                     ->whereIn('status', [OptimizationJobStatus::Queued, OptimizationJobStatus::Running])
                     ->get()
-                    ->first(fn (OptimizationJob $job): bool => ($job->scope['type'] ?? null) === $scope['type']
+                    ->first(fn (OptimizationJob $job): bool => ($base !== null || (int) ($job->scope['period_id'] ?? 0) === $period->id)
+                        && ($job->scope['type'] ?? null) === $scope['type']
                         && ($job->scope['strategy'] ?? null) === self::STRATEGY_FRESH
                         && array_values(array_map('intval', $job->scope['class_ids'] ?? [])) === $classIds);
 
@@ -250,9 +266,12 @@ class SchedulerService
                 'strategy' => $strategy,
                 'seed' => $seed,
                 'label' => $label,
+                'source_mode' => $base !== null ? 'version' : 'offerings',
             ];
 
-            $snapshot = $this->snapshot($base, $normalizedScope, $timeLimit);
+            $snapshot = $base !== null
+                ? $this->snapshot($base, $normalizedScope, $timeLimit)
+                : $this->snapshotFromOfferings($period, $normalizedScope, $timeLimit);
             $json = json_encode($snapshot, JSON_UNESCAPED_UNICODE);
 
             // Klik berulang tidak membuat pekerjaan ganda: masukan yang sama dan masih berjalan dipakai ulang.
@@ -266,11 +285,12 @@ class SchedulerService
             }
 
             $job = OptimizationJob::create([
-                'schedule_version_id' => $base->id,
+                'schedule_version_id' => $base?->id,
                 'scope' => [
                     ...$normalizedScope,
-                    'base_version_id' => $base->id,
-                    'base_version_no' => $base->version_no,
+                    'period_id' => $period->id,
+                    'base_version_id' => $base?->id,
+                    'base_version_no' => $base?->version_no,
                     'in_scope' => $readiness['in_scope'],
                     'retry_of_job_id' => $retryOf?->id,
                 ],
@@ -395,13 +415,27 @@ class SchedulerService
             $input = json_decode(File::get($this->inputPath($job)), true, flags: JSON_THROW_ON_ERROR);
             $assignments = $output['assignments'] ?? [];
             $expected = collect($input['sessions'])->keyBy('id');
-            $base = ScheduleVersion::query()->whereKey($job->scope['base_version_id'])->lockForUpdate()->firstOrFail();
-            $valid = ($input['base_lock_version'] ?? $base->lock_version) === $base->lock_version
-                && $base->period->start_date !== null && $base->period->end_date !== null;
-            if ($valid) {
-                $currentInput = $this->snapshot($base, $job->scope, $job->time_limit_seconds);
-                $valid = $currentInput === $input && is_array($assignments) && $this->solver->accepts($currentInput, $assignments);
+            $baseVersionId = $job->scope['base_version_id'] ?? null;
+            $base = null;
+            $period = null;
+
+            if ($baseVersionId !== null) {
+                $base = ScheduleVersion::query()->whereKey($baseVersionId)->lockForUpdate()->firstOrFail();
+                $valid = ($input['base_lock_version'] ?? $base->lock_version) === $base->lock_version
+                    && $base->period->start_date !== null && $base->period->end_date !== null;
+                if ($valid) {
+                    $currentInput = $this->snapshot($base, $job->scope, $job->time_limit_seconds);
+                    $valid = $currentInput === $input && is_array($assignments) && $this->solver->accepts($currentInput, $assignments);
+                }
+            } else {
+                $period = Period::query()->whereKey($job->scope['period_id'])->lockForUpdate()->firstOrFail();
+                $valid = $period->start_date !== null && $period->end_date !== null;
+                if ($valid) {
+                    $currentInput = $this->snapshotFromOfferings($period, $job->scope, $job->time_limit_seconds);
+                    $valid = $currentInput === $input && is_array($assignments) && $this->solver->accepts($currentInput, $assignments);
+                }
             }
+
             $seen = $valid ? array_fill_keys(array_column($assignments, 'id'), true) : [];
             if (! $valid) {
                 $solverStatus = SolverStatus::ModelInvalid;
@@ -409,12 +443,18 @@ class SchedulerService
             } elseif ($assignments !== [] && in_array($solverStatus, [SolverStatus::Optimal, SolverStatus::Feasible, SolverStatus::Unknown], true)) {
                 $result['unplaced'] = array_values(array_diff($expected->keys()->all(), array_keys($seen)));
                 $details = collect($output['unplaced_details'] ?? [])->keyBy('id');
-                $labels = $base->sessions()->with('participants')->whereIn('id', $result['unplaced'])->get()->keyBy('id');
-                $result['unplaced_details'] = array_map(fn (int $id): array => ['id' => $id,
-                    'label' => $labels[$id]->title.' — '.$labels[$id]->participants->pluck('name')->implode(' + '),
-                    'reason' => $details->get($id)['reason'] ?? 'Belum ditemukan penempatan yang memenuhi aturan.'], $result['unplaced']);
+                $labels = $base !== null
+                    ? $base->sessions()->with('participants')->whereIn('id', $result['unplaced'])->get()->keyBy('id')
+                    : $this->drafts->buildVirtualSessionsFromOfferings($period)->keyBy('id');
+                $result['unplaced_details'] = array_map(fn (int $id): array => [
+                    'id' => $id,
+                    'label' => isset($labels[$id])
+                        ? $labels[$id]->title.' — '.$labels[$id]->participants->pluck('name')->implode(' + ')
+                        : 'Sesi #'.$id,
+                    'reason' => $details->get($id)['reason'] ?? 'Belum ditemukan penempatan yang memenuhi aturan.',
+                ], $result['unplaced']);
 
-                if (! $this->hasPlacementChanges($base, $assignments, $result['unplaced'])) {
+                if ($base !== null && ! $this->hasPlacementChanges($base, $assignments, $result['unplaced'])) {
                     $result['no_changes'] = true;
                     $result['placed'] = count($assignments);
                     $result['changed'] = 0;
@@ -503,11 +543,22 @@ class SchedulerService
         }
 
         return DB::transaction(function () use ($previous, $actor): OptimizationJob {
-            $base = ScheduleVersion::query()->findOrFail($previous->scope['base_version_id']);
-            $period = Period::query()->whereKey($base->period_id)->lockForUpdate()->firstOrFail();
-            if (! $period->is_active || $base->status === ScheduleVersionStatus::Superseded) {
-                throw new DomainException('DATA_CHANGED', 'Semester atau jadwal dasar berubah. Periksa kesiapan dan mulai penyusunan baru.');
+            $baseVersionId = $previous->scope['base_version_id'] ?? null;
+
+            if ($baseVersionId !== null) {
+                $base = ScheduleVersion::query()->findOrFail($baseVersionId);
+                $period = Period::query()->whereKey($base->period_id)->lockForUpdate()->firstOrFail();
+                if (! $period->is_active || $base->status === ScheduleVersionStatus::Superseded) {
+                    throw new DomainException('DATA_CHANGED', 'Semester atau jadwal dasar berubah. Periksa kesiapan dan mulai penyusunan baru.');
+                }
+            } else {
+                $base = null;
+                $period = Period::query()->whereKey($previous->scope['period_id'])->lockForUpdate()->firstOrFail();
+                if (! $period->is_active) {
+                    throw new DomainException('DATA_CHANGED', 'Semester atau jadwal dasar berubah. Periksa kesiapan dan mulai penyusunan baru.');
+                }
             }
+
             if (! File::exists($this->inputPath($previous))) {
                 throw new DomainException('DATA_CHANGED', 'Data dasar pencarian tidak tersedia. Periksa kesiapan dan mulai penyusunan baru.');
             }
@@ -516,11 +567,19 @@ class SchedulerService
                 throw new DomainException('DATA_CHANGED', 'Data dasar pencarian berubah. Periksa kesiapan dan mulai penyusunan baru.');
             }
             $input = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
-            if ($this->snapshot($base, $previous->scope, $previous->time_limit_seconds) !== $input) {
+            $currentSnapshot = $base !== null
+                ? $this->snapshot($base, $previous->scope, $previous->time_limit_seconds)
+                : $this->snapshotFromOfferings($period, $previous->scope, $previous->time_limit_seconds);
+
+            if ($currentSnapshot !== $input) {
                 throw new DomainException('DATA_CHANGED', 'Data dasar berubah. Periksa kesiapan dan mulai penyusunan baru.');
             }
 
-            return $this->start($period, $previous->scope, (int) config('sicma.scheduler.time_limits.mendalam'), $actor, $base, $previous);
+            $retryScope = $base !== null
+                ? $previous->scope
+                : [...$previous->scope, 'source_mode' => 'offerings'];
+
+            return $this->start($period, $retryScope, (int) config('sicma.scheduler.time_limits.mendalam'), $actor, $base, $previous);
         });
     }
 
@@ -535,6 +594,54 @@ class SchedulerService
         $period = $base->period()->with(['timeSlots', 'calendarExceptions'])->firstOrFail();
         [$inScope, $fixed] = $this->partition($base, $scope);
 
+        return $this->buildSnapshot(
+            $period,
+            $inScope,
+            $fixed,
+            $scope,
+            $timeLimit,
+            $base->lock_version,
+            CarbonImmutable::parse($base->effective_from->toDateString()),
+        );
+    }
+
+    /**
+     * Data masukan worker langsung dari penawaran perkuliahan semester.
+     *
+     * @param  array{type: string, class_ids?: list<int>, strategy?: string, seed?: int, label?: string|null}  $scope
+     * @return array<string, mixed>
+     */
+    public function snapshotFromOfferings(Period $period, array $scope, int $timeLimit): array
+    {
+        $period->loadMissing(['timeSlots', 'calendarExceptions']);
+        [$inScope, $fixed] = $this->partitionFromOfferings($period, $scope);
+
+        return $this->buildSnapshot(
+            $period,
+            $inScope,
+            $fixed,
+            $scope,
+            $timeLimit,
+            0,
+            CarbonImmutable::today()->max($period->start_date),
+        );
+    }
+
+    /**
+     * @param  Collection<int, ScheduleSession>  $inScope
+     * @param  Collection<int, ScheduleSession>  $fixed
+     * @param  array{type: string, class_ids?: list<int>, strategy?: string, seed?: int, label?: string|null}  $scope
+     * @return array<string, mixed>
+     */
+    private function buildSnapshot(
+        Period $period,
+        Collection $inScope,
+        Collection $fixed,
+        array $scope,
+        int $timeLimit,
+        ?int $baseLockVersion,
+        CarbonImmutable $effectiveFrom,
+    ): array {
         $strategy = in_array($scope['strategy'] ?? null, [self::STRATEGY_PRESERVE, self::STRATEGY_FRESH], true)
             ? $scope['strategy']
             : self::STRATEGY_PRESERVE;
@@ -543,7 +650,7 @@ class SchedulerService
         $slots = $period->timeSlots->sortBy('start_minute')->values();
         $slotLength = $slots->isNotEmpty() ? $slots->first()->end_minute - $slots->first()->start_minute : 50;
 
-        $from = CarbonImmutable::today()->max($period->start_date)->max($base->effective_from);
+        $from = CarbonImmutable::today()->max($period->start_date)->max($effectiveFrom);
         $to = CarbonImmutable::parse($period->end_date->toDateString());
         $periodYear = $period->start_date?->year ?? CarbonImmutable::today()->year;
         $allSessions = $inScope->merge($fixed);
@@ -557,7 +664,7 @@ class SchedulerService
         $repeatTitleCounts = $this->repeatClassTitleCounts($allSessions);
 
         return [
-            'base_lock_version' => $base->lock_version,
+            'base_lock_version' => $baseLockVersion,
             'time_limit' => $timeLimit,
             'strategy' => $strategy,
             'seed' => $seed,
@@ -645,6 +752,25 @@ class SchedulerService
     }
 
     /**
+     * Pisahkan sesi awal dari penawaran perkuliahan ke dalam cakupan dan sesi tetap.
+     *
+     * @param  array{type: string, class_ids?: list<int>, strategy?: string, seed?: int, label?: string|null}  $scope
+     * @return array{0: Collection<int, ScheduleSession>, 1: Collection<int, ScheduleSession>}
+     */
+    private function partitionFromOfferings(Period $period, array $scope): array
+    {
+        $sessions = $this->drafts->buildVirtualSessionsFromOfferings($period);
+
+        $inScope = $sessions->filter(fn (ScheduleSession $session): bool => match ($scope['type']) {
+            'kelas' => $session->participants->pluck('id')->intersect($scope['class_ids'] ?? [])->isNotEmpty(),
+            'belum-terjadwal', 'terdampak' => true,
+            default => true,
+        });
+
+        return [$inScope->values(), $sessions->diffKeys($inScope)->values()];
+    }
+
+    /**
      * @param  list<array{id: int, day: int, start_minute: int, end_minute: int, room_id: int|null}>  $assignments
      * @param  list<int>  $unplaced
      */
@@ -687,17 +813,25 @@ class SchedulerService
      */
     private function applyToNewDraft(OptimizationJob $job, array $assignments, array $unplaced): array
     {
-        $base = ScheduleVersion::query()->findOrFail($job->scope['base_version_id']);
-        $draft = $this->drafts->create($base->period, ScheduleSource::Generated);
-        $map = $this->drafts->copySessions($base, $draft);
         $label = is_string($job->scope['label'] ?? null) && trim($job->scope['label']) !== ''
             ? trim($job->scope['label'])
             : null;
-        $draft->forceFill([
-            'label' => $label,
-            'based_on_version_id' => $base->id,
-            'effective_from' => $draft->effective_from->max($base->effective_from)->toDateString(),
-        ])->save();
+        $baseVersionId = $job->scope['base_version_id'] ?? null;
+
+        if ($baseVersionId !== null) {
+            $base = ScheduleVersion::query()->findOrFail($baseVersionId);
+            $draft = $this->drafts->create($base->period, ScheduleSource::Generated);
+            $map = $this->drafts->copySessions($base, $draft);
+            $draft->forceFill([
+                'label' => $label,
+                'based_on_version_id' => $base->id,
+                'effective_from' => $draft->effective_from->max($base->effective_from)->toDateString(),
+            ])->save();
+        } else {
+            $period = Period::query()->findOrFail($job->scope['period_id']);
+            $draft = $this->drafts->create($period, ScheduleSource::Generated, null, $label);
+            $map = $this->drafts->populateSessionsFromOfferings($period, $draft);
+        }
 
         $changed = 0;
 

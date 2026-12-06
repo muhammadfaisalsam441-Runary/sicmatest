@@ -44,10 +44,20 @@ class DraftController extends Controller
             ?? $period->scheduleVersions()->official()->latest('version_no')->first();
 
         if ($base === null) {
+            if ($period->courseOfferings()->exists()) {
+                $draft = $drafts->createFromOfferings($period, ScheduleSource::Manual);
+
+                return to_route('admin.drafts.show', $draft)->with('toast', [
+                    'type' => 'success',
+                    'title' => "Draf v{$draft->version_no} dibuat",
+                    'message' => "Dibuat dari {$draft->sessions()->count()} penawaran perkuliahan semester aktif.",
+                ]);
+            }
+
             return to_route('admin.imports.create')->with('toast', [
                 'type' => 'info',
                 'title' => 'Belum ada dasar jadwal untuk draf manual',
-                'message' => 'Impor file Excel/CSV atau jalankan Susun Otomatis terlebih dahulu.',
+                'message' => 'Buat penawaran perkuliahan di Data Akademik atau impor file Excel/CSV terlebih dahulu.',
             ]);
         }
 

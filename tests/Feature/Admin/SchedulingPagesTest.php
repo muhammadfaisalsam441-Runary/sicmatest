@@ -2691,3 +2691,70 @@ test('tambah draf menyalin dari draf aktif jika sudah ada draf terbuka dan menga
     expect($v2->based_on_version_id)->toBe($v1->id)
         ->and($v2->sessions()->count())->toBe(1);
 });
+
+test('draf manual dan susun otomatis mendukung semester baru dari penawaran serta menampilkan error di dalam modal', function () {
+    config(['sicma.scheduler.run_mode' => 'sync']);
+
+    foreach ([['I', 450, 500], ['II', 500, 550], ['III', 550, 600], ['IV', 600, 650], ['V', 650, 700]] as [$label, $start, $end]) {
+        $this->period->timeSlots()->create(['label' => $label, 'start_minute' => $start, 'end_minute' => $end]);
+    }
+    Room::factory()->create(['capacity' => 45]);
+
+    // 1. Semester kosong (0 versi & 0 penawaran) -> POST susun-jadwal membuka kembali modal dengan pesan error.
+    $response = $this->actingAs($this->admin)
+        ->followingRedirects()
+        ->from(route('admin.scheduler.create'))
+        ->post(route('admin.scheduler.store'), [
+            'form' => 'auto_scheduler',
+            'scope' => 'semester',
+            'strategy' => 'preserve',
+        ]);
+
+    $response->assertOk()
+        ->assertSee('Penyusunan otomatis tidak dapat dimulai')
+        ->assertSee('Belum ada jadwal resmi, draf, atau penawaran perkuliahan sebagai dasar.');
+
+    // 2. Semester memiliki penawaran + pembagian SKS (tanpa jadwal awal) -> tombol draf manual & info modal tampil.
+    $classGroup = ClassGroup::factory()->create(['name' => 'PTIK A 2026', 'student_count' => 30]);
+    $course = Course::factory()->create(['name' => 'Algoritma Pemrograman', 'sks' => 2]);
+    $lecturer = Lecturer::factory()->create();
+    $offering = CourseOffering::factory()->for($this->period)->for($course)->for($classGroup)->create();
+    TeachingAssignment::factory()->for($offering)->for($lecturer)->create([
+        'role' => TeachingRole::Lead,
+        'phase' => SessionPhase::Full,
+        'credited_sks' => 2.0,
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('admin.scheduler.create'))
+        ->assertOk()
+        ->assertSee('Menyusun langsung dari penawaran semester aktif')
+        ->assertSee('Buat Draf Manual');
+
+    // 3. Buat draf manual langsung dari penawaran menghasilkan Draf v1 unscheduled lengkap dengan dosen & kelas.
+    $this->actingAs($this->admin)
+        ->post(route('admin.drafts.store'))
+        ->assertRedirect();
+
+    $manualDraft = ScheduleVersion::query()->sole();
+    expect($manualDraft->source)->toBe(ScheduleSource::Manual)
+        ->and($manualDraft->based_on_version_id)->toBeNull()
+        ->and($manualDraft->sessions()->count())->toBe(1);
+
+    $manualSession = $manualDraft->sessions()->with(['participants', 'lecturers'])->firstOrFail();
+    expect($manualSession->mode)->toBe(SessionMode::Unscheduled)
+        ->and($manualSession->participants->pluck('id')->all())->toBe([$classGroup->id])
+        ->and($manualSession->lecturers->pluck('id')->all())->toBe([$lecturer->id]);
+
+    // 4. Hapus draf manual sementara, lalu verifikasi halaman proses OptimizationJob berbasis penawaran tidak menulis "dasar v?".
+    $manualDraft->delete();
+    $this->period->update(['active_draft_version_id' => null]);
+
+    $job = app(SchedulerService::class)->start($this->period, ['type' => 'semester'], 60, $this->admin);
+
+    $this->actingAs($this->admin)
+        ->get(route('admin.scheduler.show', $job))
+        ->assertOk()
+        ->assertSee('dari penawaran semester')
+        ->assertDontSee('dasar v?');
+});

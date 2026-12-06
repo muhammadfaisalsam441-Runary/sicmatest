@@ -59,6 +59,7 @@ class SchedulerController extends Controller
         return view('admin.scheduler.create', [
             'period' => $period,
             'base' => $period ? $scheduler->baseVersion($period) : null,
+            'offeringsCount' => $period ? $period->courseOfferings()->count() : 0,
             'official' => $official,
             'versions' => $versions,
             'draftMetrics' => $metrics->summarizeMany($versions, $official),

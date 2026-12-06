@@ -347,21 +347,34 @@ export function installPortalNavigation(Alpine, renderIcons) {
         };
 
         const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        if (typeof document.startViewTransition === 'function' && !reduceMotion && !document.querySelector('dialog[open]')) {
+        if (typeof document.startViewTransition === 'function'
+            && !reduceMotion
+            && !document.querySelector('dialog[open], [data-table-fullscreen="true"]')) {
+            const root = document.documentElement;
             const direction = resolveTransitionDirection(currentUrl, url, options);
             let transition;
-            if (direction) {
-                try {
-                    transition = document.startViewTransition({ update: applyDomUpdate, types: [direction] });
-                } catch {
+            root.classList.add('sicma-vt-active');
+            try {
+                if (direction) {
+                    try {
+                        transition = document.startViewTransition({ update: applyDomUpdate, types: [direction] });
+                    } catch {
+                        transition = document.startViewTransition(applyDomUpdate);
+                    }
+                } else {
                     transition = document.startViewTransition(applyDomUpdate);
                 }
-            } else {
-                transition = document.startViewTransition(applyDomUpdate);
+                await transition.updateCallbackDone;
+                void transition.finished.finally(() => {
+                    root.classList.remove('sicma-vt-active');
+                    focusViewTarget();
+                });
+            } catch (error) {
+                root.classList.remove('sicma-vt-active');
+                throw error;
             }
-            await transition.updateCallbackDone;
-            void transition.finished.finally(focusViewTarget);
         } else {
+            document.documentElement.classList.remove('sicma-vt-active');
             applyDomUpdate();
             focusViewTarget();
         }

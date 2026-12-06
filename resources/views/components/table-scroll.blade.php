@@ -23,7 +23,7 @@
         x-cloak
         x-transition.opacity.duration.150ms
         @click="closeFullscreen()"
-        class="fixed inset-0 z-[35] bg-ink/40 backdrop-blur-[2px]"
+        class="fixed inset-0 z-[45] bg-ink/40 backdrop-blur-[2px]"
         aria-hidden="true"
     ></div>
 
@@ -33,7 +33,7 @@
         :data-table-fullscreen="fullscreen ? 'true' : 'false'"
         :data-editing="fullscreen ? 'true' : 'false'"
         :class="{
-            'fixed inset-3 sm:inset-5 z-40 flex flex-col bg-surface shadow-2xl border-primary/30': fullscreen,
+            'fixed inset-3 sm:inset-5 z-50 flex flex-col bg-surface shadow-2xl border-primary/30': fullscreen,
             'ring-2 ring-primary/25 shadow-sm border-primary/30': !fullscreen && activeScroll,
         }"
         {{ $attributes->only('class')->merge(['class' => 'overflow-hidden rounded-lg border border-border bg-surface transition-shadow duration-200']) }}

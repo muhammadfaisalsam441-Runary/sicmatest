@@ -295,11 +295,11 @@ dialog::backdrop {
 }
 
 /* Same-document SPA View Transitions (#main-content + sticky public header) */
-body[data-portal="public"] > header {
+html.sicma-vt-active body[data-portal="public"] > header {
     view-transition-name: site-header;
 }
 
-#main-content {
+html.sicma-vt-active #main-content {
     view-transition-name: main-content;
 }
 

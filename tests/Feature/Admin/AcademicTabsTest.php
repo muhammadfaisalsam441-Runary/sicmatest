@@ -699,3 +699,20 @@ test('tab Penawaran tetap merender tanpa 500 meski ClassGroup pada penawaran di-
         ->assertSee('PTIK Arsip Terhapus 2022')
         ->assertSee('Sistem Operasi');
 });
+
+test('view-transition hanya aktif selama transisi agar modal dan tabel layar penuh tidak tertutup header atas', function () {
+    $css = file_get_contents(resource_path('css/app.css'));
+    $js = file_get_contents(resource_path('js/navigation.js'));
+    $tableScroll = file_get_contents(resource_path('views/components/table-scroll.blade.php'));
+
+    expect($css)
+        ->toContain('html.sicma-vt-active #main-content')
+        ->not->toContain("\n#main-content {\n    view-transition-name: main-content;\n}")
+        ->and($js)
+        ->toContain("classList.add('sicma-vt-active')")
+        ->toContain("classList.remove('sicma-vt-active')")
+        ->toContain('[data-table-fullscreen="true"]')
+        ->and($tableScroll)
+        ->toContain('z-[45]')
+        ->toContain('z-50 flex flex-col');
+});

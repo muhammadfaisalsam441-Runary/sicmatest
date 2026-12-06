@@ -283,9 +283,7 @@
                             @foreach ($sessions as $session)
                                 @php $isAlternateBlock = $cohortBlockAlternate[$session->id] ?? false; @endphp
                                 <tr @class([
-                                    'transition',
-                                    'bg-primary-soft/45 hover:bg-primary-soft/70' => $isAlternateBlock,
-                                    'bg-surface hover:bg-page/70' => ! $isAlternateBlock,
+                                    'sicma-row-alt' => $isAlternateBlock,
                                 ])>
                                     <td class="px-4 py-3 font-medium whitespace-nowrap">
                                         <span class="font-semibold text-ink">{{ $session->participants->pluck('name')->implode(' + ') ?: '—' }}</span>
@@ -461,9 +459,7 @@
                                 <tr x-show="(tab === 'semua' && (expanded || {{ $loop->index }} < 5)) || (tab === @js($group) && (expanded || {{ $groupIndex }} < 5))"
                                     @if ($initiallyHidden) x-cloak @endif
                                     @class([
-                                        'transition',
-                                        'bg-primary-soft/35' => $isViewing,
-                                        'hover:bg-page/70' => ! $isViewing,
+                                        'sicma-row-selected' => $isViewing,
                                     ])>
                                     <td class="px-3 py-2.5 whitespace-nowrap align-middle">
                                         <span class="font-semibold tabular-nums text-ink">v{{ $version->version_no }}</span>

@@ -229,7 +229,7 @@
                                             default => ucfirst(str_replace('_', ' ', (string) $item['checkin_status'])),
                                         };
                                 @endphp
-                                <tr class="transition hover:bg-page/50">
+                                <tr>
                                     {{-- Ruang --}}
                                     <td class="px-4 py-3 whitespace-nowrap">
                                         <span class="inline-flex items-center rounded-md border border-border bg-page px-2 py-0.5 text-xs font-semibold text-ink">

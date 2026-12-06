@@ -203,7 +203,7 @@
                                         'reviseUrl' => route('admin.keti-accounts.revise', $application),
                                     ];
                                 @endphp
-                                <tr class="transition hover:bg-primary-soft/20" :class="{ 'bg-primary-soft/30': selectedIds.map(Number).includes({{ $application->id }}) }">
+                                <tr :class="{ 'sicma-row-selected': selectedIds.map(Number).includes({{ $application->id }}) }">
                                     @if ($tab === 'pending')
                                         <td class="px-4 py-3 text-center">
                                             <input type="checkbox"

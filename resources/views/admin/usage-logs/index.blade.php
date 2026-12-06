@@ -173,7 +173,7 @@
                         </thead>
                         <tbody class="divide-y divide-border">
                             @foreach ($logs as $log)
-                                <tr class="hover:bg-page/50 transition">
+                                <tr>
                                     {{-- Peminjam & Kelas --}}
                                     <td class="px-4 py-3 whitespace-nowrap">
                                         <div class="flex flex-col">

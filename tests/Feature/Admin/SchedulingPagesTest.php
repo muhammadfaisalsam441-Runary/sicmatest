@@ -269,8 +269,7 @@ test('jadwal resmi default diurutkan per blok angkatan terbaru ke terlama lalu a
             && $map[$s2026B->id] === true
             && $map[$s2025->id] === false
             && $map[$s2024->id] === true)
-        ->assertSee('bg-primary-soft/45', false)
-        ->assertSee('bg-surface hover:bg-page/70', false);
+        ->assertSee('class="sicma-row-alt"', false);
 });
 
 test('Keti dan tamu tidak dapat mengakses pemeriksaan atau penetapan jadwal', function () {
@@ -1269,8 +1268,7 @@ test('pembagian mengajar default diurutkan per blok angkatan terbaru lalu abjad 
             && $map[$off2026AB->id] === false
             && $map[$off2026B->id] === true
             && $map[$off2025->id] === false)
-        ->assertSee('bg-primary-soft/45', false)
-        ->assertSee('bg-surface hover:bg-page/70', false);
+        ->assertSee('class="sicma-row-alt"', false);
 });
 
 test('tabel admin menggunakan wadah scroll dengan header lengket dan tombol perluas layar penuh', function () {
@@ -1494,7 +1492,7 @@ test('jadwal resmi memaginasi 25 sesi per halaman sambil menjaga urutan blok ang
             && $paginator->count() === 5
             && $paginator->perPage() === 25
             && $paginator->currentPage() === 2)
-        ->assertSee('bg-primary-soft/45', false);
+        ->assertSee('class="sicma-row-alt"', false);
 
     $this->actingAs($this->admin)
         ->get(route('admin.schedules.index', ['per_page' => 50]))

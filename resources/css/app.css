@@ -121,20 +121,26 @@
         border-bottom: 0;
     }
 
-    table:not(.sicma-table-plain) tbody tr:where(:not(.sicma-row-static):not(:has(> td[colspan]))) {
+    table:not(.sicma-table-plain) tbody tr:not(.sicma-row-static) {
         position: relative;
         transition:
-            transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-            background-color 160ms ease,
-            box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+            transform 95ms ease-out,
+            background-color 75ms ease-out;
     }
 
-    table:not(.sicma-table-plain) tbody tr:where(:not(.sicma-row-static):not(:has(> td[colspan]))):hover {
+    table:not(.sicma-table-plain) tbody tr.sicma-row-alt {
+        background-color: color-mix(in srgb, var(--color-primary-soft) 45%, var(--color-surface));
+    }
+
+    table:not(.sicma-table-plain) tbody tr:not(.sicma-row-static):not(:has(> td[colspan])):hover {
         z-index: 5;
         background-color: #dce7ff;
         box-shadow:
-            0 8px 20px -6px rgb(5 39 120 / 0.16),
-            0 2px 6px -1px rgb(5 39 120 / 0.08);
+            0 6px 14px -6px rgb(5 39 120 / 0.14),
+            0 1px 3px 0 rgb(5 39 120 / 0.08);
+        transition:
+            transform 60ms cubic-bezier(0.2, 0, 0, 1),
+            background-color 0ms linear;
     }
 
     .sicma-academic-table tbody tr.sicma-table-row {
@@ -159,13 +165,13 @@
         background-color: #cfe0ff;
     }
 
-    @media (prefers-reduced-motion: no-preference) {
-        table:not(.sicma-table-plain) tbody tr:where(:not(.sicma-row-static):not(:has(> td[colspan]))):hover {
-            transform: translateY(-2px);
+    @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+        table:not(.sicma-table-plain) tbody tr:not(.sicma-row-static):not(:has(> td[colspan])):hover {
+            transform: translate3d(0, -2px, 0);
         }
 
         [data-bulk-editing="true"] table:not(.sicma-table-plain) tbody tr:hover,
-        table:not(.sicma-table-plain) tbody tr:has(input:focus, select:focus, textarea:focus):hover {
+        table:not(.sicma-table-plain) tbody tr:hover:has(input:focus, select:focus, textarea:focus) {
             transform: none;
         }
     }

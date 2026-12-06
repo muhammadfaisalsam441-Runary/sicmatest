@@ -230,12 +230,10 @@
                                 $isAlternateBlock = $classBlockAlternate[$offering->id] ?? false;
                             @endphp
                             <tr @class([
-                                'border-b border-border transition',
-                                'bg-primary-soft/20 ring-1 ring-inset ring-primary/30' => $isSelectedFromQuery,
-                                'bg-primary-soft/45 hover:bg-primary-soft/70' => ! $isSelectedFromQuery && $isAlternateBlock,
-                                'bg-surface hover:bg-page/70' => ! $isSelectedFromQuery && ! $isAlternateBlock,
+                                'sicma-row-selected ring-1 ring-inset ring-primary/30' => $isSelectedFromQuery,
+                                'sicma-row-alt' => ! $isSelectedFromQuery && $isAlternateBlock,
                             ])
-                                :class="selectedIds.map(Number).includes({{ $offering->id }}) ? '!bg-primary-soft/75 ring-1 ring-inset ring-primary/35' : ''">
+                                :class="selectedIds.map(Number).includes({{ $offering->id }}) ? 'sicma-row-selected ring-1 ring-inset ring-primary/35' : ''">
                                 {{-- Checkbox --}}
                                 <td class="w-10 px-3 py-3 text-center">
                                     <input type="checkbox"

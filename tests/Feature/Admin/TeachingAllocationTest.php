@@ -387,7 +387,7 @@ class TeachingAllocationTest extends TestCase
         $plan = $this->actingAs($this->admin)
             ->get(route('admin.teaching.allocation.preview'))
             ->assertOk()
-            ->assertSee('Usulan penugasan awal (kelas belum memiliki dosen)')
+            ->assertSee('Usulan penugasan baru (pengampu / mitra)')
             ->assertSee('Terapkan Pembagian Beban')
             ->viewData('plan');
 
@@ -436,5 +436,166 @@ class TeachingAllocationTest extends TestCase
 
         expect($plan['assigns'])->toBe([])
             ->and($plan['warnings'])->not->toBeEmpty();
+    }
+
+    public function test_rebalance_fairly_redistributes_imbalanced_load_even_below_target(): void
+    {
+        $course = Course::factory()->create(['name' => 'Algoritma', 'sks' => 3]);
+        $heavy = $this->lecturer('Dosen Beban 12', 30, 35);
+        $idle = $this->lecturer('Dosen Beban 0', 30, 35);
+        $this->allowCourse($heavy, $course);
+        $this->allowCourse($idle, $course);
+
+        // Dosen A punya 4 kelas (12 SKS <= target 30), Dosen B punya 0 SKS.
+        $this->assignment($course, $heavy);
+        $this->assignment($course, $heavy);
+        $this->assignment($course, $heavy);
+        $this->assignment($course, $heavy);
+
+        $plan = $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview', ['mode' => 'rebalance']))
+            ->assertOk()
+            ->viewData('plan');
+
+        $this->assertCount(2, $plan['moves']);
+
+        $this->post(route('admin.teaching.allocation.apply'), [
+            'fingerprint' => $plan['fingerprint'],
+            'mode' => 'rebalance',
+            'fill_partners' => 0,
+        ])->assertRedirect(route('admin.teaching.index'))->assertSessionHasNoErrors();
+
+        $summary = app(TeachingLoadService::class)->summary($this->period)->keyBy('lecturer.id');
+        $this->assertSame(6.0, $summary[$heavy->id]['assigned']);
+        $this->assertSame(6.0, $summary[$idle->id]['assigned']);
+    }
+
+    public function test_rebalance_fill_partners_option_completes_single_teacher_classes(): void
+    {
+        $course = Course::factory()->create(['name' => 'Pemrograman Web', 'sks' => 3]);
+        $lead = $this->lecturer('Pengampu Utama', 30, 35);
+        $partner = $this->lecturer('Calon Mitra', 30, 35);
+        $this->allowCourse($lead, $course);
+        $this->allowCourse($partner, $course);
+
+        $leadAssignment = $this->assignment($course, $lead, locked: true);
+
+        // Tanpa fill_partners, kelas tunggal tidak ditambah mitra.
+        $withoutPartners = $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview', ['mode' => 'rebalance', 'fill_partners' => 0]))
+            ->assertOk()
+            ->viewData('plan');
+        $this->assertSame([], $withoutPartners['assigns']);
+
+        // Dengan fill_partners=1, kelas tunggal dilengkapi 1 Mitra.
+        $withPartners = $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview', ['mode' => 'rebalance', 'fill_partners' => 1]))
+            ->assertOk()
+            ->viewData('plan');
+        $this->assertCount(1, $withPartners['assigns']);
+        $this->assertSame('partner', $withPartners['assigns'][0]['role_value']);
+        $this->assertSame($partner->id, $withPartners['assigns'][0]['lecturer_id']);
+
+        $this->post(route('admin.teaching.allocation.apply'), [
+            'fingerprint' => $withPartners['fingerprint'],
+            'mode' => 'rebalance',
+            'fill_partners' => 1,
+        ])->assertRedirect(route('admin.teaching.index'))->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('teaching_assignments', [
+            'course_offering_id' => $leadAssignment->course_offering_id,
+            'lecturer_id' => $partner->id,
+            'role' => 'partner',
+        ]);
+    }
+
+    public function test_rebuild_mode_replaces_unlocked_assignments_preserves_locks_and_rejects_mismatched_mode_fingerprint(): void
+    {
+        $course = Course::factory()->create(['name' => 'Jaringan Komputer', 'sks' => 3]);
+        $lockedLead = $this->lecturer('Pengampu Terkunci', 30, 35);
+        $overloaded = $this->lecturer('Dosen Menumpuk', 30, 35);
+        $underloaded = $this->lecturer('Dosen Kosong', 30, 35);
+
+        foreach ([$lockedLead, $overloaded, $underloaded] as $lec) {
+            $this->allowCourse($lec, $course);
+        }
+
+        $locked = $this->assignment($course, $lockedLead, locked: true);
+        $u1 = $this->assignment($course, $overloaded);
+        $u2 = $this->assignment($course, $overloaded);
+
+        $rebalancePlan = $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview', ['mode' => 'rebalance']))
+            ->assertOk()
+            ->viewData('plan');
+
+        $rebuildPlan = $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview', ['mode' => 'rebuild', 'fill_partners' => 1]))
+            ->assertOk()
+            ->assertSee('Mode Susun Ulang dari Awal aktif')
+            ->assertSee('Terapkan Susunan Baru')
+            ->viewData('plan');
+
+        $this->assertSame('rebuild', $rebuildPlan['mode']);
+        $this->assertSame(2, $rebuildPlan['replaced_count']);
+        $this->assertSame(1, $rebuildPlan['locked_count']);
+        // 3 offerings x 2 (Lead + Partner) minus 1 locked Lead = 5 new assignments.
+        $this->assertCount(5, $rebuildPlan['assigns']);
+
+        // Mengirim fingerprint rebalance untuk mode rebuild harus ditolak.
+        $this->post(route('admin.teaching.allocation.apply'), [
+            'fingerprint' => $rebalancePlan['fingerprint'],
+            'mode' => 'rebuild',
+            'fill_partners' => 1,
+        ])->assertSessionHasErrors('fingerprint');
+
+        // Terapkan susunan baru mode rebuild.
+        $this->post(route('admin.teaching.allocation.apply'), [
+            'fingerprint' => $rebuildPlan['fingerprint'],
+            'mode' => 'rebuild',
+            'fill_partners' => 1,
+        ])->assertRedirect(route('admin.teaching.index'))->assertSessionHasNoErrors();
+
+        // Penugasan terkunci tetap utuh dengan ID yang sama; yang tak terkunci lama sudah diganti.
+        $this->assertNotNull($locked->fresh());
+        $this->assertSame($lockedLead->id, $locked->fresh()->lecturer_id);
+        $this->assertNull($u1->fresh());
+        $this->assertNull($u2->fresh());
+        $this->assertDatabaseHas('audit_logs', ['action' => 'teaching_assignment.reset_for_rebuild']);
+
+        // Total 3 kelas x 2 dosen = 6 penugasan (18 SKS) terbagi rata 6 SKS untuk masing-masing dari 3 dosen.
+        $summary = app(TeachingLoadService::class)->summary($this->period)->keyBy('lecturer.id');
+        $this->assertSame(6.0, $summary[$lockedLead->id]['assigned']);
+        $this->assertSame(6.0, $summary[$overloaded->id]['assigned']);
+        $this->assertSame(6.0, $summary[$underloaded->id]['assigned']);
+    }
+
+    public function test_proportional_allocation_assigns_classes_fairly_across_different_sks_targets(): void
+    {
+        $course = Course::factory()->create(['name' => 'Kecerdasan Buatan', 'sks' => 3]);
+        $leader = $this->lecturer('Pimpinan Target 10', 10, 15);
+        $regular = $this->lecturer('Dosen Biasa Target 30', 30, 35);
+        $this->allowCourse($leader, $course);
+        $this->allowCourse($regular, $course);
+
+        // 4 kelas kosong, tanpa mitra (hanya pengampu) -> proporsi 10:30 => 1 kelas (3 SKS) untuk Pimpinan, 3 kelas (9 SKS) untuk Dosen Biasa.
+        for ($i = 0; $i < 4; $i++) {
+            CourseOffering::factory()->for($this->period)->for($course)->create();
+        }
+
+        $plan = $this->actingAs($this->admin)
+            ->get(route('admin.teaching.allocation.preview', ['mode' => 'rebuild', 'fill_partners' => 0]))
+            ->assertOk()
+            ->viewData('plan');
+
+        $this->post(route('admin.teaching.allocation.apply'), [
+            'fingerprint' => $plan['fingerprint'],
+            'mode' => 'rebuild',
+            'fill_partners' => 0,
+        ])->assertRedirect(route('admin.teaching.index'))->assertSessionHasNoErrors();
+
+        $summary = app(TeachingLoadService::class)->summary($this->period)->keyBy('lecturer.id');
+        $this->assertSame(3.0, $summary[$leader->id]['assigned']);
+        $this->assertSame(9.0, $summary[$regular->id]['assigned']);
     }
 }

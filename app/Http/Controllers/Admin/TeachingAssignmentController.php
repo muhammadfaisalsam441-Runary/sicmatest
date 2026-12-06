@@ -226,38 +226,70 @@ class TeachingAssignmentController extends Controller
         );
     }
 
-    public function previewAllocation(TeachingAllocationService $allocator): View
+    public function previewAllocation(Request $request, TeachingAllocationService $allocator): View
     {
         $period = Period::query()->active()->first();
         if ($period === null) {
             throw new DomainException('NO_ACTIVE_PERIOD', 'Belum ada semester aktif.');
         }
 
-        return view('admin.teaching.allocation-preview', ['period' => $period, 'plan' => $allocator->preview($period)]);
+        $mode = $request->query('mode') === TeachingAllocationService::MODE_REBUILD
+            ? TeachingAllocationService::MODE_REBUILD
+            : TeachingAllocationService::MODE_REBALANCE;
+
+        $fillPartners = $request->has('fill_partners')
+            ? $request->boolean('fill_partners')
+            : $mode === TeachingAllocationService::MODE_REBUILD;
+
+        $plan = $allocator->preview($period, mode: $mode, fillPartners: $fillPartners);
+
+        return view('admin.teaching.allocation-preview', [
+            'period' => $period,
+            'plan' => $plan,
+            'mode' => $mode,
+            'fillPartners' => $fillPartners,
+        ]);
     }
 
     public function applyAllocation(Request $request, TeachingAllocationService $allocator): RedirectResponse
     {
-        $validated = $request->validate(['fingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/']]);
-        $result = $allocator->apply($validated['fingerprint']);
+        $validated = $request->validate([
+            'fingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/'],
+            'mode' => ['nullable', 'string', Rule::in([TeachingAllocationService::MODE_REBALANCE, TeachingAllocationService::MODE_REBUILD])],
+            'fill_partners' => ['nullable', 'boolean'],
+        ]);
+
+        $mode = $validated['mode'] ?? TeachingAllocationService::MODE_REBALANCE;
+        $fillPartners = array_key_exists('fill_partners', $validated)
+            ? (bool) $validated['fill_partners']
+            : $mode === TeachingAllocationService::MODE_REBUILD;
+
+        $result = $allocator->apply($validated['fingerprint'], mode: $mode, fillPartners: $fillPartners);
         $assigned = $result['assigned'] ?? 0;
         $trimmed = $result['trimmed'] ?? 0;
         $moved = $result['count'];
+        $replaced = $result['replaced'] ?? 0;
 
-        $parts = [];
-        if ($assigned > 0) {
-            $parts[] = "{$assigned} penugasan awal diisi";
-        }
-        if ($trimmed > 0) {
-            $parts[] = "{$trimmed} mitra berlebih dirampingkan";
-        }
-        if ($moved > 0) {
-            $parts[] = "{$moved} penugasan dipindah";
-        }
+        if ($mode === TeachingAllocationService::MODE_REBUILD) {
+            $title = $replaced > 0
+                ? "Susunan baru diterapkan: {$replaced} penugasan tak terkunci diganti dengan {$assigned} penugasan merata."
+                : "Susunan baru diterapkan: {$assigned} penugasan diisi secara merata.";
+        } else {
+            $parts = [];
+            if ($assigned > 0) {
+                $parts[] = "{$assigned} penugasan diisi";
+            }
+            if ($trimmed > 0) {
+                $parts[] = "{$trimmed} mitra berlebih dirampingkan";
+            }
+            if ($moved > 0) {
+                $parts[] = "{$moved} penugasan dipindah";
+            }
 
-        $title = $parts !== []
-            ? implode(', ', $parts).'.'
-            : 'Pembagian beban berhasil diterapkan.';
+            $title = $parts !== []
+                ? implode(', ', $parts).'.'
+                : 'Pembagian beban berhasil diterapkan.';
+        }
 
         return to_route('admin.teaching.index')
             ->with('allocation_draft', $result['draft_id'])

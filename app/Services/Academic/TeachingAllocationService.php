@@ -23,6 +23,10 @@ use Illuminate\Validation\ValidationException;
 
 class TeachingAllocationService
 {
+    public const MODE_REBALANCE = 'rebalance';
+
+    public const MODE_REBUILD = 'rebuild';
+
     public function __construct(
         private LecturerService $lecturerService,
         private TeachingLoadService $loads,
@@ -35,8 +39,14 @@ class TeachingAllocationService
     /**
      * @return array<string, mixed>
      */
-    public function preview(Period $period, bool $lock = false): array
-    {
+    public function preview(
+        Period $period,
+        bool $lock = false,
+        string $mode = self::MODE_REBALANCE,
+        bool $fillPartners = false,
+    ): array {
+        $mode = $mode === self::MODE_REBUILD ? self::MODE_REBUILD : self::MODE_REBALANCE;
+
         $offerings = CourseOffering::query()->whereBelongsTo($period)->with(['course', 'classGroup'])
             ->orderBy('id')->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy('id');
         $assignments = TeachingAssignment::query()->whereIn('course_offering_id', $offerings->modelKeys())
@@ -51,7 +61,6 @@ class TeachingAllocationService
             ->mapWithKeys(fn (LecturerExpertise $item): array => [$item->course_id.':'.$item->lecturer_id => true])
             ->all();
         $eligible = $this->lecturerService->instructorIdsByOffering($offerings->values(), $lecturers->values(), $lock);
-        $current = array_fill_keys($lecturers->modelKeys(), 0);
         $policy = [];
         foreach ($lecturers as $lecturer) {
             $target = $targets->get($lecturer->id);
@@ -65,8 +74,9 @@ class TeachingAllocationService
             ];
         }
 
-        $units = [];
-        $owners = [];
+        // Hitung beban sebelum perubahan (seluruh penugasan aktif saat ini).
+        $before = array_fill_keys($lecturers->modelKeys(), 0);
+        $beforeOwners = [];
         $warnings = [];
         foreach ($assignments->groupBy(fn (TeachingAssignment $assignment): string => $assignment->course_offering_id.':'.$assignment->lecturer_id) as $team) {
             $first = $team->first();
@@ -77,20 +87,50 @@ class TeachingAllocationService
 
                 continue;
             }
-            $current[$first->lecturer_id] += $sks * 100;
+            $before[$first->lecturer_id] += (int) round((float) $sks * 100);
+            $beforeOwners[$offering->id][$first->lecturer_id] = true;
+        }
+
+        $lockedCount = $assignments->where('is_locked', true)->count();
+        $replacedAssignmentIds = [];
+        $replacedOfferingIds = [];
+        $workingAssignments = $assignments;
+
+        if ($mode === self::MODE_REBUILD) {
+            $unlocked = $assignments->where('is_locked', false);
+            $replacedAssignmentIds = $unlocked->pluck('id')->map(static fn (mixed $id): int => (int) $id)->values()->all();
+            $replacedOfferingIds = $unlocked->pluck('course_offering_id')->map(static fn (mixed $id): int => (int) $id)->unique()->values()->all();
+            $workingAssignments = $assignments->where('is_locked', true)->values();
+        }
+
+        $current = array_fill_keys($lecturers->modelKeys(), 0);
+        $owners = [];
+        $units = [];
+        foreach ($workingAssignments->groupBy(fn (TeachingAssignment $assignment): string => $assignment->course_offering_id.':'.$assignment->lecturer_id) as $team) {
+            $first = $team->first();
+            $offering = $offerings[$first->course_offering_id];
+            $sks = $this->loads->semesterSks($offering);
+            if ($sks === null || $sks <= 0 || ! isset($policy[$first->lecturer_id])) {
+                continue;
+            }
+            $sksCents = (int) round((float) $sks * 100);
+            $current[$first->lecturer_id] += $sksCents;
             $owners[$offering->id][$first->lecturer_id] = true;
             $units[] = [
                 'offering_id' => $offering->id, 'from' => $first->lecturer_id, 'to' => $first->lecturer_id,
-                'assignment_ids' => $team->modelKeys(), 'sks' => $sks * 100,
+                'assignment_ids' => $team->modelKeys(), 'sks' => $sksCents,
                 'locked' => $team->contains('is_locked', true),
                 'role' => $team->pluck('role')->map(fn ($role) => $role->label())->unique()->implode(' + '),
             ];
         }
 
-        $before = $current;
-
-        $assignmentsByOffering = $assignments->groupBy('course_offering_id');
+        $assignmentsByOffering = $workingAssignments->groupBy('course_offering_id');
         $assigns = [];
+        $receivableCandidateCount = fn (CourseOffering $offering): int => count(array_filter(
+            $eligible[$offering->id] ?? [],
+            fn (int $lecturerId): bool => $policy[$lecturerId]['receive'] ?? false,
+        ));
+
         $leadlessOfferings = $offerings
             ->filter(function (CourseOffering $offering) use ($assignmentsByOffering): bool {
                 $sksValue = $this->loads->semesterSks($offering);
@@ -102,93 +142,149 @@ class TeachingAllocationService
 
                 return ! $rows->contains('role', TeachingRole::Lead);
             })
+            ->sortBy(fn (CourseOffering $offering): array => [$receivableCandidateCount($offering), $offering->id])
             ->values();
 
-        // Fase 0: Penugasan awal otomatis untuk kelas yang belum memiliki pengampu.
-        if ($leadlessOfferings->isNotEmpty()) {
-            $receivableCandidateCount = fn (CourseOffering $offering): int => count(array_filter(
+        $initiallyEmptyIds = $leadlessOfferings
+            ->filter(fn (CourseOffering $offering): bool => $assignmentsByOffering->get($offering->id, collect())->isEmpty())
+            ->pluck('id')
+            ->flip()
+            ->all();
+
+        // Fase 0a: Penugasan awal otomatis untuk kelas yang belum memiliki pengampu.
+        $unfilledLeadCount = 0;
+        foreach ($leadlessOfferings as $offering) {
+            $sksValue = (float) $this->loads->semesterSks($offering);
+            $sksCents = (int) round($sksValue * 100);
+            $bestId = $this->pickAutoAssignCandidate(
                 $eligible[$offering->id] ?? [],
-                fn (int $lecturerId): bool => $policy[$lecturerId]['receive'] ?? false,
-            ));
+                $owners[$offering->id] ?? [],
+                $policy,
+                $current,
+                $sksCents,
+            );
 
-            $orderedOfferings = $leadlessOfferings
-                ->sortBy(fn (CourseOffering $offering): array => [$receivableCandidateCount($offering), $offering->id])
-                ->values();
+            if ($bestId === null) {
+                $unfilledLeadCount++;
 
-            $initiallyEmptyIds = $orderedOfferings
-                ->filter(fn (CourseOffering $offering): bool => $assignmentsByOffering->get($offering->id, collect())->isEmpty())
-                ->pluck('id')
-                ->flip()
-                ->all();
-
-            $unfilledLeadCount = 0;
-
-            foreach ($orderedOfferings as $offering) {
-                $sksValue = (float) $this->loads->semesterSks($offering);
-                $sksCents = (int) round($sksValue * 100);
-                $bestId = $this->pickAutoAssignCandidate(
-                    $eligible[$offering->id] ?? [],
-                    $owners[$offering->id] ?? [],
-                    $policy,
-                    $current,
-                    $sksCents,
-                );
-
-                if ($bestId === null) {
-                    $unfilledLeadCount++;
-
-                    continue;
-                }
-
-                $current[$bestId] += $sksCents;
-                $owners[$offering->id][$bestId] = true;
-                $assigns[] = [
-                    'offering_id' => $offering->id,
-                    'label' => ($offering->course?->name ?? 'Mata kuliah #'.$offering->course_id).' · '.$offering->classGroup?->name,
-                    'lecturer_id' => $bestId,
-                    'lecturer_name' => $lecturers[$bestId]->name,
-                    'role' => TeachingRole::Lead->label(),
-                    'role_value' => TeachingRole::Lead->value,
-                    'sks' => $sksValue,
-                ];
+                continue;
             }
 
-            foreach ($orderedOfferings as $offering) {
-                if (! isset($initiallyEmptyIds[$offering->id]) || count($owners[$offering->id] ?? []) !== 1) {
-                    continue;
+            $current[$bestId] += $sksCents;
+            $owners[$offering->id][$bestId] = true;
+            $assigns[] = [
+                'offering_id' => $offering->id,
+                'label' => ($offering->course?->name ?? 'Mata kuliah #'.$offering->course_id).' · '.$offering->classGroup?->name,
+                'lecturer_id' => $bestId,
+                'lecturer_name' => $lecturers[$bestId]->name,
+                'role' => TeachingRole::Lead->label(),
+                'role_value' => TeachingRole::Lead->value,
+                'sks' => $sksValue,
+                'sks_cents' => $sksCents,
+            ];
+        }
+
+        // Fase 0b: Penugasan otomatis Dosen Mitra untuk kelas kosong dan (jika diaktifkan) kelas Tunggal.
+        $partnerOfferings = $offerings
+            ->filter(function (CourseOffering $offering) use ($assignmentsByOffering, $initiallyEmptyIds, $owners, $mode, $fillPartners): bool {
+                $sksValue = $this->loads->semesterSks($offering);
+                if ($sksValue === null || $sksValue <= 0) {
+                    return false;
                 }
 
-                $sksValue = (float) $this->loads->semesterSks($offering);
-                $sksCents = (int) round($sksValue * 100);
-                $bestId = $this->pickAutoAssignCandidate(
-                    $eligible[$offering->id] ?? [],
-                    $owners[$offering->id] ?? [],
-                    $policy,
-                    $current,
-                    $sksCents,
-                );
-
-                if ($bestId === null) {
-                    continue;
+                if (count($owners[$offering->id] ?? []) !== 1) {
+                    return false;
                 }
 
-                $current[$bestId] += $sksCents;
-                $owners[$offering->id][$bestId] = true;
-                $assigns[] = [
-                    'offering_id' => $offering->id,
-                    'label' => ($offering->course?->name ?? 'Mata kuliah #'.$offering->course_id).' · '.$offering->classGroup?->name,
-                    'lecturer_id' => $bestId,
-                    'lecturer_name' => $lecturers[$bestId]->name,
-                    'role' => TeachingRole::Partner->label(),
-                    'role_value' => TeachingRole::Partner->value,
-                    'sks' => $sksValue,
-                ];
+                $rows = $assignmentsByOffering->get($offering->id, collect());
+                if ($rows->contains('role', TeachingRole::Partner)) {
+                    return false;
+                }
+
+                if ($mode === self::MODE_REBUILD) {
+                    return $fillPartners;
+                }
+
+                return $fillPartners || isset($initiallyEmptyIds[$offering->id]);
+            })
+            ->sortBy(fn (CourseOffering $offering): array => [$receivableCandidateCount($offering), $offering->id])
+            ->values();
+
+        foreach ($partnerOfferings as $offering) {
+            $sksValue = (float) $this->loads->semesterSks($offering);
+            $sksCents = (int) round($sksValue * 100);
+            $bestId = $this->pickAutoAssignCandidate(
+                $eligible[$offering->id] ?? [],
+                $owners[$offering->id] ?? [],
+                $policy,
+                $current,
+                $sksCents,
+            );
+
+            if ($bestId === null) {
+                continue;
             }
 
-            if ($unfilledLeadCount > 0) {
-                $warnings[] = "{$unfilledLeadCount} kelas belum memiliki dosen pengampu karena belum tersedia dosen layak dengan sisa kapasitas SKS. Periksa daftar mata kuliah serta target dan maksimum SKS dosen di Data Dosen.";
+            $current[$bestId] += $sksCents;
+            $owners[$offering->id][$bestId] = true;
+            $assigns[] = [
+                'offering_id' => $offering->id,
+                'label' => ($offering->course?->name ?? 'Mata kuliah #'.$offering->course_id).' · '.$offering->classGroup?->name,
+                'lecturer_id' => $bestId,
+                'lecturer_name' => $lecturers[$bestId]->name,
+                'role' => TeachingRole::Partner->label(),
+                'role_value' => TeachingRole::Partner->value,
+                'sks' => $sksValue,
+                'sks_cents' => $sksCents,
+            ];
+        }
+
+        if ($unfilledLeadCount > 0) {
+            $warnings[] = "{$unfilledLeadCount} kelas belum memiliki dosen pengampu karena belum tersedia dosen layak dengan sisa kapasitas SKS. Periksa daftar mata kuliah serta target dan maksimum SKS dosen di Data Dosen.";
+        }
+
+        // Haluskan pemerataan beban pada usulan penugasan baru (terutama pada mode Susun Ulang dari Awal).
+        if (count($assigns) > 1) {
+            $maxSmoothPasses = min(count($assigns), 400);
+            for ($pass = 0; $pass < $maxSmoothPasses; $pass++) {
+                $best = null;
+                foreach ($assigns as $index => $assign) {
+                    $from = $assign['lecturer_id'];
+                    $sksCents = $assign['sks_cents'];
+                    foreach ($eligible[$assign['offering_id']] ?? [] as $to) {
+                        $score = $this->evaluateRebalanceMove(
+                            $from,
+                            $to,
+                            $sksCents,
+                            $owners[$assign['offering_id']] ?? [],
+                            $policy,
+                            $current,
+                        );
+                        if ($score !== null && ($best === null || $score > $best['score'])) {
+                            $best = ['index' => $index, 'from' => $from, 'to' => $to, 'score' => $score];
+                        }
+                    }
+                }
+
+                if ($best === null) {
+                    break;
+                }
+
+                $assign = $assigns[$best['index']];
+                $current[$best['from']] -= $assign['sks_cents'];
+                $current[$best['to']] += $assign['sks_cents'];
+                unset($owners[$assign['offering_id']][$best['from']]);
+                $owners[$assign['offering_id']][$best['to']] = true;
+                $assigns[$best['index']]['lecturer_id'] = $best['to'];
+                $assigns[$best['index']]['lecturer_name'] = $lecturers[$best['to']]->name;
             }
         }
+
+        $assigns = array_map(static function (array $assign): array {
+            unset($assign['sks_cents']);
+
+            return $assign;
+        }, $assigns);
 
         // Fase 1: Rampingkan kelas dengan lebih dari 2 dosen (pengampu/mitra berlebih) menjadi maksimal 1 pengampu + 1 mitra.
         $trims = [];
@@ -284,34 +380,26 @@ class TeachingAllocationService
             }
         }
 
-        // Fase 2: Pemerataan SKS antar dosen yang memenuhi syarat pada sisa penugasan.
-        for ($pass = 0; $pass < count($units); $pass++) {
+        // Fase 2: Pemerataan SKS antar dosen yang memenuhi syarat pada sisa penugasan (baik overload maupun ketimpangan di bawah target).
+        $maxBalancePasses = min(max(count($units) * 2, 1), 600);
+        for ($pass = 0; $pass < $maxBalancePasses; $pass++) {
             $best = null;
             foreach ($units as $index => $unit) {
-                $from = $unit['to'];
-                if ($unit['locked']
-                    || (($policy[$from]['target'] === null || $current[$from] <= $policy[$from]['target'])
-                        && ($policy[$from]['max'] === null || $current[$from] <= $policy[$from]['max']))) {
+                if ($unit['locked']) {
                     continue;
                 }
-                foreach ($eligible[$unit['offering_id']] as $to) {
-                    if (! ($policy[$to]['receive'] ?? false) || isset($owners[$unit['offering_id']][$to])
-                        || $policy[$to]['max'] < $current[$to] + $unit['sks']) {
-                        continue;
-                    }
-                    $fromTarget = $policy[$from]['target'];
-                    $fromMax = $policy[$from]['max'];
-                    $fromAfter = $current[$from] - $unit['sks'];
-                    $toAfter = $current[$to] + $unit['sks'];
-                    $overloadGain = $fromMax === null ? 0 : max(0, $current[$from] - $fromMax) - max(0, $fromAfter - $fromMax);
-                    $targetGain = $fromTarget === null ? 0 : ($current[$from] - $fromTarget) ** 2 - ($fromAfter - $fromTarget) ** 2;
-                    $targetGain += ($current[$to] - $policy[$to]['target']) ** 2 - ($toAfter - $policy[$to]['target']) ** 2;
-                    if ($overloadGain < 0 || ($overloadGain === 0 && $targetGain <= 0)) {
-                        continue;
-                    }
-                    if ($best === null || $overloadGain > $best['overload_gain']
-                        || ($overloadGain === $best['overload_gain'] && $targetGain > $best['target_gain'])) {
-                        $best = ['unit' => $index, 'from' => $from, 'to' => $to, 'overload_gain' => $overloadGain, 'target_gain' => $targetGain];
+                $from = $unit['to'];
+                foreach ($eligible[$unit['offering_id']] ?? [] as $to) {
+                    $score = $this->evaluateRebalanceMove(
+                        $from,
+                        $to,
+                        $unit['sks'],
+                        $owners[$unit['offering_id']] ?? [],
+                        $policy,
+                        $current,
+                    );
+                    if ($score !== null && ($best === null || $score > $best['score'])) {
+                        $best = ['unit' => $index, 'from' => $from, 'to' => $to, 'score' => $score];
                     }
                 }
             }
@@ -359,6 +447,8 @@ class TeachingAllocationService
             $warnings[] = "{$missingPolicy} dosen belum memenuhi syarat sebagai penerima. Periksa status aktif, verifikasi, target, dan maksimum SKS.";
         }
 
+        $stats = $this->computeDistributionStats($offerings, $beforeOwners, $owners, $summary);
+
         $base = $this->scheduler->baseVersion($period);
         if ($base !== null && $lock) {
             $base = ScheduleVersion::query()->whereKey($base->id)->lockForUpdate()->firstOrFail();
@@ -366,18 +456,22 @@ class TeachingAllocationService
         $sessions = $base?->sessions()->with('lecturers')->orderBy('id')
             ->when($lock, fn ($query) => $query->lockForUpdate())->get() ?? collect();
         $affectedOfferings = array_values(array_unique([
+            ...$replacedOfferingIds,
             ...array_column($assigns, 'offering_id'),
             ...array_column($trims, 'offering_id'),
             ...array_column($moves, 'offering_id'),
         ]));
         $affected = $sessions->whereIn('course_offering_id', $affectedOfferings)->count();
         $fingerprint = hash('sha256', json_encode([
+            $mode,
+            $fillPartners,
             $period->only(['id', 'start_date', 'end_date']),
             $offerings->map(fn ($offering) => [$offering->id, $offering->course_id, $offering->class_group_id, $offering->course?->sks]),
             $assignments->map->only(['id', 'course_offering_id', 'lecturer_id', 'role', 'phase', 'is_locked']),
             $lecturers->map->only(['id', 'name', 'is_active', 'profile_status']), $policy, $eligible,
             $base?->only(['id', 'status', 'lock_version']),
             $sessions->map(fn ($session) => [$session->getAttributes(), $session->lecturers->map(fn ($lecturer) => [$lecturer->id, $lecturer->pivot->role])]),
+            $replacedAssignmentIds,
             $assigns,
             $trims,
             $moves,
@@ -385,11 +479,18 @@ class TeachingAllocationService
 
         return [
             'fingerprint' => $fingerprint,
+            'mode' => $mode,
+            'fill_partners' => $fillPartners,
+            'locked_count' => $lockedCount,
+            'replaced_assignment_ids' => $replacedAssignmentIds,
+            'replaced_count' => count($replacedAssignmentIds),
+            'replaced_offering_ids' => $replacedOfferingIds,
             'assigns' => $assigns,
             'empty_offerings_count' => $leadlessOfferings->count(),
             'trims' => $trims,
             'moves' => $moves,
             'loads' => $summary,
+            'stats' => $stats,
             'warnings' => $warnings,
             'base_id' => $base?->id,
             'base_version_no' => $base?->version_no,
@@ -398,15 +499,39 @@ class TeachingAllocationService
     }
 
     /**
-     * @return array{count: int, trimmed: int, assigned: int, draft_id: int|null}
+     * @return array{count: int, trimmed: int, assigned: int, replaced: int, mode: string, draft_id: int|null}
      */
-    public function apply(string $fingerprint): array
-    {
-        return DB::transaction(function () use ($fingerprint): array {
+    public function apply(
+        string $fingerprint,
+        string $mode = self::MODE_REBALANCE,
+        bool $fillPartners = false,
+    ): array {
+        $mode = $mode === self::MODE_REBUILD ? self::MODE_REBUILD : self::MODE_REBALANCE;
+
+        return DB::transaction(function () use ($fingerprint, $mode, $fillPartners): array {
             $period = Period::query()->active()->lockForUpdate()->firstOrFail();
-            $plan = $this->preview($period, lock: true);
-            if (($plan['assigns'] === [] && $plan['moves'] === [] && $plan['trims'] === []) || ! hash_equals($plan['fingerprint'], $fingerprint)) {
+            $plan = $this->preview($period, lock: true, mode: $mode, fillPartners: $fillPartners);
+            $hasChanges = $plan['replaced_assignment_ids'] !== []
+                || $plan['assigns'] !== []
+                || $plan['moves'] !== []
+                || $plan['trims'] !== [];
+
+            if (! $hasChanges || ! hash_equals($plan['fingerprint'], $fingerprint)) {
                 throw ValidationException::withMessages(['fingerprint' => 'Data pembagian berubah. Hitung ulang dan tinjau usulan terbaru.']);
+            }
+
+            if ($plan['replaced_assignment_ids'] !== []) {
+                TeachingAssignment::query()
+                    ->whereKey($plan['replaced_assignment_ids'])
+                    ->where('is_locked', false)
+                    ->delete();
+
+                $this->audit->log(
+                    'teaching_assignment.reset_for_rebuild',
+                    $period,
+                    ['count' => count($plan['replaced_assignment_ids'])],
+                    ['locked_preserved' => $plan['locked_count']],
+                );
             }
 
             foreach ($plan['assigns'] as $assign) {
@@ -456,6 +581,7 @@ class TeachingAllocationService
             $draft = null;
             if ($plan['affected_sessions'] > 0) {
                 $affectedOfferings = array_values(array_unique([
+                    ...$plan['replaced_offering_ids'],
                     ...array_column($plan['assigns'], 'offering_id'),
                     ...array_column($plan['trims'], 'offering_id'),
                     ...array_column($plan['moves'], 'offering_id'),
@@ -474,6 +600,9 @@ class TeachingAllocationService
                 $this->validator->validate($draft);
             }
             $this->audit->log('teaching.balance_applied', $period, null, [
+                'mode' => $mode,
+                'fill_partners' => $fillPartners,
+                'replaced' => count($plan['replaced_assignment_ids']),
                 'assigned' => count($plan['assigns']),
                 'count' => count($plan['moves']),
                 'trimmed' => count($plan['trims']),
@@ -484,13 +613,84 @@ class TeachingAllocationService
                 'count' => count($plan['moves']),
                 'trimmed' => count($plan['trims']),
                 'assigned' => count($plan['assigns']),
+                'replaced' => count($plan['replaced_assignment_ids']),
+                'mode' => $mode,
                 'draft_id' => $draft?->id,
             ];
         }, attempts: 3);
     }
 
     /**
-     * Pilih dosen layak yang masih punya sisa kapasitas SKS dan paling membutuhkan tambahan beban menuju targetnya.
+     * Evaluasi apakah pemindahan 1 unit kelas dari $from ke $to memperbaiki overload atau pemerataan beban.
+     *
+     * @param  array<int, bool>  $currentOwners
+     * @param  array<int, array{target: int|null, max: int|null, receive: bool}>  $policy
+     * @param  array<int, int>  $current
+     * @return array{0: int, 1: float, 2: float}|null
+     */
+    private function evaluateRebalanceMove(
+        int $from,
+        int $to,
+        int $sksCents,
+        array $currentOwners,
+        array $policy,
+        array $current,
+    ): ?array {
+        if ($from === $to || ! ($policy[$to]['receive'] ?? false) || isset($currentOwners[$to])) {
+            return null;
+        }
+
+        if ($policy[$to]['max'] === null || $policy[$to]['max'] < $current[$to] + $sksCents) {
+            return null;
+        }
+
+        $fromTarget = $policy[$from]['target'] ?? null;
+        $fromMax = $policy[$from]['max'] ?? null;
+        $toTarget = $policy[$to]['target'] ?? null;
+        $fromAfter = $current[$from] - $sksCents;
+        $toAfter = $current[$to] + $sksCents;
+
+        $overloadGain = $fromMax === null ? 0 : max(0, $current[$from] - $fromMax) - max(0, $fromAfter - $fromMax);
+        $fromAboveMax = $fromMax !== null && $current[$from] > $fromMax;
+        $fromAboveTarget = $fromTarget !== null && $current[$from] > $fromTarget;
+
+        // Prioritas 1 & 2: kurangi overload di atas maksimum atau turunkan beban yang melebihi target.
+        if ($fromAboveMax || $fromAboveTarget) {
+            $targetGain = $fromTarget === null ? 0 : ($current[$from] - $fromTarget) ** 2 - ($fromAfter - $fromTarget) ** 2;
+            $targetGain += $toTarget === null ? 0 : ($current[$to] - $toTarget) ** 2 - ($toAfter - $toTarget) ** 2;
+
+            if ($overloadGain < 0 || ($overloadGain === 0 && $targetGain <= 0)) {
+                return null;
+            }
+
+            return [2, (float) $overloadGain, (float) $targetGain];
+        }
+
+        // Prioritas 3: pemerataan beban di bawah target berdasarkan potensi kuadrat berbobot target (bebas osilasi).
+        if ($fromTarget === null || $fromTarget <= 0 || $toTarget === null || $toTarget <= 0 || $toAfter > $toTarget) {
+            return null;
+        }
+
+        $fromRatioBefore = $current[$from] / $fromTarget;
+        $toRatioBefore = $current[$to] / $toTarget;
+
+        if ($fromRatioBefore <= $toRatioBefore) {
+            return null;
+        }
+
+        $potentialBefore = (($current[$from] ** 2) / $fromTarget) + (($current[$to] ** 2) / $toTarget);
+        $potentialAfter = (($fromAfter ** 2) / $fromTarget) + (($toAfter ** 2) / $toTarget);
+        $potentialGain = $potentialBefore - $potentialAfter;
+
+        if ($potentialGain <= 1.0) {
+            return null;
+        }
+
+        return [1, $potentialGain, $fromRatioBefore - $toRatioBefore];
+    }
+
+    /**
+     * Pilih dosen layak dengan rasio keterisian target paling rendah yang masih punya sisa kapasitas SKS.
      *
      * @param  list<int>  $eligibleIds
      * @param  array<int, bool>  $currentOwners
@@ -516,8 +716,15 @@ class TeachingAllocationService
                 continue;
             }
 
+            $target = $policy[$lecturerId]['target'] ?? 0;
+            $exceedsTarget = ($current[$lecturerId] + $sksCents) > $target ? 1 : 0;
+            $fillRatio = $target > 0
+                ? ($current[$lecturerId] / $target)
+                : ($current[$lecturerId] > 0 ? PHP_FLOAT_MAX : 0.0);
+
             $score = [
-                $current[$lecturerId] - ($policy[$lecturerId]['target'] ?? 0),
+                $exceedsTarget,
+                round($fillRatio, 6),
                 $current[$lecturerId],
                 $lecturerId,
             ];
@@ -529,6 +736,70 @@ class TeachingAllocationService
         }
 
         return $bestId;
+    }
+
+    /**
+     * Hitung ringkasan komposisi Tim/Tunggal/Kosong dan rentang Min–Maks SKS sebelum & sesudah penerapan.
+     *
+     * @param  Collection<int, CourseOffering>  $offerings
+     * @param  array<int, array<int, bool>>  $beforeOwners
+     * @param  array<int, array<int, bool>>  $afterOwners
+     * @param  list<array{name: string, before: float|int, after: float|int, target: float|int|null, max: float|int|null}>  $summary
+     * @return array{
+     *     before_team: int,
+     *     before_single: int,
+     *     before_empty: int,
+     *     after_team: int,
+     *     after_single: int,
+     *     after_empty: int,
+     *     before_min_sks: float|int|null,
+     *     before_max_sks: float|int|null,
+     *     after_min_sks: float|int|null,
+     *     after_max_sks: float|int|null
+     * }
+     */
+    private function computeDistributionStats(
+        Collection $offerings,
+        array $beforeOwners,
+        array $afterOwners,
+        array $summary,
+    ): array {
+        $countBuckets = static function (Collection $offerings, array $ownersMap): array {
+            $team = 0;
+            $single = 0;
+            $empty = 0;
+            foreach ($offerings as $offering) {
+                $count = count($ownersMap[$offering->id] ?? []);
+                if ($count >= 2) {
+                    $team++;
+                } elseif ($count === 1) {
+                    $single++;
+                } else {
+                    $empty++;
+                }
+            }
+
+            return [$team, $single, $empty];
+        };
+
+        [$beforeTeam, $beforeSingle, $beforeEmpty] = $countBuckets($offerings, $beforeOwners);
+        [$afterTeam, $afterSingle, $afterEmpty] = $countBuckets($offerings, $afterOwners);
+
+        $beforeLoads = array_values(array_filter(array_column($summary, 'before'), static fn (float|int $value): bool => $value > 0));
+        $afterLoads = array_values(array_filter(array_column($summary, 'after'), static fn (float|int $value): bool => $value > 0));
+
+        return [
+            'before_team' => $beforeTeam,
+            'before_single' => $beforeSingle,
+            'before_empty' => $beforeEmpty,
+            'after_team' => $afterTeam,
+            'after_single' => $afterSingle,
+            'after_empty' => $afterEmpty,
+            'before_min_sks' => $beforeLoads !== [] ? min($beforeLoads) : null,
+            'before_max_sks' => $beforeLoads !== [] ? max($beforeLoads) : null,
+            'after_min_sks' => $afterLoads !== [] ? min($afterLoads) : null,
+            'after_max_sks' => $afterLoads !== [] ? max($afterLoads) : null,
+        ];
     }
 
     /**

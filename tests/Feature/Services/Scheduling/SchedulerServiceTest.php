@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\AvailabilityType;
 use App\Enums\IssueSeverity;
 use App\Enums\OptimizationJobStatus;
 use App\Enums\RoomType;
@@ -1178,4 +1179,100 @@ test('snapshot menyertakan elective_classes serta batas beban harian kelas dan c
         ->and($readiness['fixed'])->toBe(2)
         ->and(collect($affectedSnapshot['sessions'])->pluck('id')->sort()->values()->all())->toBe($overloadedIds)
         ->and($affectedSnapshot['fixed'])->toHaveCount(2);
+});
+
+test('start mode sync menyusun kelas reguler 9 MK maksimal 2 MK per hari dan kelas pilihan 4 MK di 1 hari tetap layak', function () {
+    config(['sicma.scheduler.run_mode' => 'sync']);
+
+    $this->period->update(['is_active' => false]);
+    $newPeriod = Period::factory()->create([
+        'name' => 'Ganjil 2026/2027 Integrasi',
+        'is_active' => true,
+        'start_date' => '2026-09-01',
+        'end_date' => '2027-02-28',
+        'uts_start' => '2026-11-01',
+        'uts_end' => '2026-11-10',
+    ]);
+
+    foreach ([
+        ['I', 450, 500],
+        ['II', 500, 550],
+        ['III', 550, 600],
+        ['IV', 600, 650],
+        ['V', 650, 700],
+        ['VI', 700, 750],
+        ['VII', 790, 840],
+        ['VIII', 840, 890],
+        ['IX', 890, 940],
+        ['X', 940, 990],
+    ] as [$label, $start, $end]) {
+        $newPeriod->timeSlots()->create(['label' => $label, 'start_minute' => $start, 'end_minute' => $end]);
+    }
+
+    Room::factory()->create(['capacity' => 50]);
+
+    $regularClass = ClassGroup::factory()->create(['name' => 'PTIK A 2025', 'student_count' => 35]);
+    $electiveClass = ClassGroup::factory()->create(['name' => 'PTIK Pilihan A 2024', 'student_count' => 25]);
+
+    for ($i = 1; $i <= 9; $i++) {
+        $course = Course::factory()->create(['name' => "MK Reguler {$i}", 'sks' => 2]);
+        $lecturer = Lecturer::factory()->create();
+        $offering = CourseOffering::factory()->for($newPeriod)->for($course)->for($regularClass)->create();
+        TeachingAssignment::factory()->for($offering)->for($lecturer)->create([
+            'role' => TeachingRole::Lead,
+            'phase' => SessionPhase::Full,
+            'credited_sks' => 2.0,
+        ]);
+    }
+
+    for ($i = 1; $i <= 4; $i++) {
+        $course = Course::factory()->create(['name' => "MK Pilihan {$i}", 'sks' => 2]);
+        $lecturer = Lecturer::factory()->create();
+        LecturerAvailability::create([
+            'lecturer_id' => $lecturer->id,
+            'period_id' => $newPeriod->id,
+            'day_of_week' => 1,
+            'start_minute' => 450,
+            'end_minute' => 990,
+            'type' => AvailabilityType::Available,
+        ]);
+        $offering = CourseOffering::factory()->for($newPeriod)->for($course)->for($electiveClass)->create();
+        TeachingAssignment::factory()->for($offering)->for($lecturer)->create([
+            'role' => TeachingRole::Lead,
+            'phase' => SessionPhase::Full,
+            'credited_sks' => 2.0,
+        ]);
+    }
+
+    $job = app(SchedulerService::class)->start($newPeriod, ['type' => 'semester'], 15, $this->admin);
+
+    expect($job->status)->toBe(OptimizationJobStatus::Finished)
+        ->and($job->solver_status)->toBe(SolverStatus::Feasible)
+        ->and($job->result['unplaced'])->toBe([])
+        ->and($job->result['placed'])->toBe(13)
+        ->and($job->result['publishable'])->toBeTrue();
+
+    $draft = ScheduleVersion::query()->findOrFail($job->result['draft_version_id']);
+
+    $regularDailyCounts = $draft->sessions()
+        ->whereHas('participants', fn ($query) => $query->whereKey($regularClass->id))
+        ->get()
+        ->groupBy('day_of_week')
+        ->map->count();
+
+    expect($regularDailyCounts->sum())->toBe(9)
+        ->and($regularDailyCounts->max())->toBeLessThanOrEqual(2)
+        ->and($regularDailyCounts->filter(fn (int $count): bool => $count === 3)->count())->toBe(0)
+        ->and($regularDailyCounts->filter(fn (int $count): bool => $count >= 4)->count())->toBe(0);
+
+    $electiveDailyCounts = $draft->sessions()
+        ->whereHas('participants', fn ($query) => $query->whereKey($electiveClass->id))
+        ->get()
+        ->groupBy('day_of_week')
+        ->map->count();
+
+    expect($electiveDailyCounts->sum())->toBe(4)
+        ->and($electiveDailyCounts->get(1))->toBe(4)
+        ->and($draft->issues()->whereIn('code', ['CLASS_DAILY_LIMIT_EXCEEDED', 'CLASS_DAILY_LOAD_HIGH'])->count())->toBe(0)
+        ->and($draft->issues()->blocking()->count())->toBe(0);
 });

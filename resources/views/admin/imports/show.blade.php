@@ -48,7 +48,14 @@
             <x-stat-card :compact="true" label="Belum ada waktu" :value="$summary['unscheduled'] ?? 0" tone="danger" hint="Disimpan sebagai belum terjadwal" />
         </div>
 
-        @if ($import->status === ImportStatus::Checked && ($totalRows === 0 || $validRows === 0))
+        @if ($import->status === ImportStatus::Failed)
+            <x-alert variant="danger" title="Impor file gagal diproses">
+                <p>{{ $summary['error'] ?? 'File tidak dapat dibaca. Gunakan templat Excel atau CSV yang sesuai.' }}</p>
+                <div class="mt-2">
+                    <x-button variant="secondary" size="sm" icon="upload" :href="route('admin.imports.create')">Unggah ulang file</x-button>
+                </div>
+            </x-alert>
+        @elseif ($import->status === ImportStatus::Checked && ($totalRows === 0 || $validRows === 0))
             <x-alert variant="warning"
                      :title="$totalRows === 0 ? 'Tidak ada baris jadwal di dalam file' : 'Tidak ada baris valid yang bisa disimpan ke draf'">
                 @if ($totalRows === 0)

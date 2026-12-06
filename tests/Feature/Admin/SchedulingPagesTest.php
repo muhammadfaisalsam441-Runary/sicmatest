@@ -1533,7 +1533,7 @@ test('penetapan ulang jadwal pada hari yang sama membuat officialVersionOn menge
     $sessions = $schedules->sessionsFor($classGroup, now());
 
     expect($v1->fresh()->status)->toBe(ScheduleVersionStatus::Superseded)
-        ->and($v1->fresh()->effective_to->toDateString())->toBe('2026-11-04')
+        ->and($v1->fresh()->effective_to->toDateString())->toBe('2026-11-03')
         ->and($v2->fresh()->status)->toBe(ScheduleVersionStatus::Official)
         ->and($v2->fresh()->effective_from->toDateString())->toBe('2026-11-04')
         ->and($activeVersion?->id)->toBe($v2->id)
@@ -2447,4 +2447,247 @@ test('pengurutan pemilihan kelas menempatkan kelas mengulang U angkatan setelah 
         ->all();
 
     expect($ordered)->toBe(['PTIK A 2024', 'PTIK Pilihan A 2024', 'PTIK U 21']);
+});
+
+test('konfigurasi retry_after queue redis dan database minimal 300 detik agar pencarian solver 180 detik tidak gagal prematur', function () {
+    expect(config('queue.connections.redis.retry_after'))->toBeGreaterThanOrEqual(300)
+        ->and(config('queue.connections.database.retry_after'))->toBeGreaterThanOrEqual(300);
+});
+
+test('ubah sesi ke mode unscheduled berhasil walau field tersembunyi di luar jam operasional ikut terkirim', function () {
+    $draft = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Draft]);
+    $room = Room::factory()->create(['name' => 'AE 107']);
+    $session = ScheduleSession::factory()->for($draft, 'version')->create([
+        'mode' => SessionMode::Offline,
+        'day_of_week' => 1,
+        'start_minute' => 1060,
+        'end_minute' => 1140,
+        'room_id' => $room->id,
+    ]);
+
+    $this->actingAs($this->admin)
+        ->put(route('admin.drafts.sessions.update', [$draft, $session]), [
+            'mode' => 'unscheduled',
+            'day_of_week' => 6,
+            'start_time' => '17:40',
+            'end_time' => '19:00',
+            'room_id' => 999999,
+        ])
+        ->assertRedirect()
+        ->assertSessionHasNoErrors();
+
+    expect($session->fresh())
+        ->mode->toBe(SessionMode::Unscheduled)
+        ->day_of_week->toBeNull()
+        ->start_minute->toBeNull()
+        ->end_minute->toBeNull()
+        ->room_id->toBeNull();
+});
+
+test('ekspor jadwal resmi mendukung padanan Prodi, mengabaikan filter Kelas basi, dan tidak mengekspor kelas pasangan sesi gabungan', function () {
+    $official = ScheduleVersion::factory()->official()->for($this->period)->create(['version_no' => 1]);
+    $ptikShort = ClassGroup::factory()->create(['name' => 'PTIK A 2025', 'study_program' => 'PTIK', 'cohort_year' => 2025]);
+    $ptikFull = ClassGroup::factory()->create(['name' => 'PTIK B 2025', 'study_program' => 'Pendidikan Teknik Informatika dan Komputer', 'cohort_year' => 2025]);
+    $tekom = ClassGroup::factory()->create(['name' => 'TEKOM A 2025', 'study_program' => 'TEKOM', 'cohort_year' => 2025]);
+
+    $jointSession = ScheduleSession::factory()->for($official, 'version')->create(['title' => 'Algoritma Gabungan']);
+    $jointSession->participants()->sync([$ptikShort->id, $ptikFull->id]);
+
+    $tekomSession = ScheduleSession::factory()->for($official, 'version')->create(['title' => 'Sistem Digital']);
+    $tekomSession->participants()->sync([$tekom->id]);
+
+    // 1. Opsi dropdown Prodi di Jadwal Resmi tidak duplikat walau DB campuran PTIK & nama lengkap.
+    $indexResponse = $this->actingAs($this->admin)
+        ->get(route('admin.schedules.index', ['prodi' => 'Pendidikan Teknik Informatika dan Komputer', 'kelas' => $tekom->id]))
+        ->assertOk();
+
+    expect(array_keys($indexResponse->viewData('studyPrograms')))->toEqualCanonicalizing([
+        'Pendidikan Teknik Informatika dan Komputer',
+        'Teknik Komputer',
+    ])->and($indexResponse->viewData('classGroupId'))->toBeNull();
+
+    // 2. Ekspor Excel dengan filter Prodi nama lengkap + kelas basi dari TEKOM tetap mengekspor kedua kelas PTIK.
+    $excelProdi = $this->get(route('admin.drafts.excel', [$official, 'prodi' => 'Pendidikan Teknik Informatika dan Komputer', 'kelas' => $tekom->id]))->assertOk();
+    $file1 = tmpfile();
+    try {
+        fwrite($file1, $excelProdi->streamedContent());
+        $sheet1 = IOFactory::createReader('Xlsx')->load(stream_get_meta_data($file1)['uri'])->getActiveSheet();
+        $classesExported = [$sheet1->getCell('B5')->getValue(), $sheet1->getCell('B6')->getValue()];
+        expect($classesExported)->toEqualCanonicalizing(['PTIK A 2025', 'PTIK B 2025'])
+            ->and($sheet1->getHighestDataRow())->toBe(6);
+    } finally {
+        fclose($file1);
+    }
+
+    // 3. Ekspor Excel untuk 1 kelas spesifik yang ikut sesi gabungan hanya mengekspor kelas tersebut (bukan pasangannya).
+    $excelSingleClass = $this->get(route('admin.drafts.excel', [$official, 'kelas' => $ptikShort->id]))->assertOk();
+    $file2 = tmpfile();
+    try {
+        fwrite($file2, $excelSingleClass->streamedContent());
+        $sheet2 = IOFactory::createReader('Xlsx')->load(stream_get_meta_data($file2)['uri'])->getActiveSheet();
+        expect($sheet2->getCell('B5')->getValue())->toBe('PTIK A 2025')
+            ->and($sheet2->getHighestDataRow())->toBe(5);
+    } finally {
+        fclose($file2);
+    }
+});
+
+test('pisah peserta sesi gabungan berfase UTS tetap membuat sesi baru dan memperbarui course_offering_id sesi asal', function () {
+    $draft = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Draft]);
+    $course = Course::factory()->create(['name' => 'Pemrograman Web']);
+    $classA = ClassGroup::factory()->create(['name' => 'PTIK A 2025']);
+    $classB = ClassGroup::factory()->create(['name' => 'PTIK B 2025']);
+    $offeringA = CourseOffering::factory()->for($this->period)->for($course)->for($classA, 'classGroup')->create();
+    $offeringB = CourseOffering::factory()->for($this->period)->for($course)->for($classB, 'classGroup')->create();
+
+    // Kelas B sudah punya sesi Setelah UTS untuk MK yang sama, lalu dipisah dari sesi gabungan Sebelum UTS.
+    $jointBeforeUts = ScheduleSession::factory()->for($draft, 'version')->create([
+        'course_offering_id' => $offeringB->id,
+        'title' => 'Pemrograman Web',
+        'phase' => SessionPhase::BeforeUts,
+    ]);
+    $jointBeforeUts->participants()->sync([$classA->id, $classB->id]);
+
+    $afterUtsB = ScheduleSession::factory()->for($draft, 'version')->create([
+        'course_offering_id' => $offeringB->id,
+        'title' => 'Pemrograman Web',
+        'phase' => SessionPhase::AfterUts,
+    ]);
+    $afterUtsB->participants()->sync([$classB->id]);
+
+    $created = app(ScheduleDraftService::class)->splitParticipant($jointBeforeUts, $classB);
+
+    expect($created)->not->toBeNull()
+        ->and($created->phase)->toBe(SessionPhase::BeforeUts)
+        ->and($created->course_offering_id)->toBe($offeringB->id)
+        ->and($created->participants()->pluck('class_groups.id')->all())->toBe([$classB->id])
+        ->and($jointBeforeUts->fresh()->course_offering_id)->toBe($offeringA->id)
+        ->and($jointBeforeUts->fresh()->participants()->pluck('class_groups.id')->all())->toBe([$classA->id]);
+});
+
+test('syncOfferings menaikkan lock_version, mereset fase sesi tunggal saat dosen dihapus, dan tidak menimpa dua sesi berfase terpisah', function () {
+    $draft = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Draft, 'lock_version' => 2]);
+    $lead = Lecturer::factory()->create();
+    $partner = Lecturer::factory()->create();
+
+    // Kasus 1: Sesi tunggal berfase BeforeUts, lalu seluruh penugasan dihapus -> fase direset ke Full dan lock_version naik.
+    $offeringSingle = CourseOffering::factory()->for($this->period)->create();
+    $singleSession = ScheduleSession::factory()->for($draft, 'version')->create([
+        'course_offering_id' => $offeringSingle->id,
+        'phase' => SessionPhase::BeforeUts,
+    ]);
+    $singleSession->lecturers()->sync([$lead->id => ['role' => 'lead']]);
+
+    app(ScheduleDraftService::class)->syncOfferings($this->period, [$offeringSingle->id]);
+
+    expect($singleSession->fresh()->phase)->toBe(SessionPhase::Full)
+        ->and($singleSession->fresh()->lecturers)->toHaveCount(0)
+        ->and($draft->fresh()->lock_version)->toBe(3);
+
+    // Kasus 2: Dua sesi terpisah (BeforeUts & AfterUts), lalu mitra dihapus -> fase masing-masing tetap utuh (tidak jadi dua Full).
+    $offeringSplit = CourseOffering::factory()->for($this->period)->create();
+    TeachingAssignment::factory()->for($offeringSplit, 'courseOffering')->for($lead)->create([
+        'role' => TeachingRole::Lead,
+        'phase' => SessionPhase::Full,
+    ]);
+    $beforeSession = ScheduleSession::factory()->for($draft, 'version')->create([
+        'course_offering_id' => $offeringSplit->id,
+        'phase' => SessionPhase::BeforeUts,
+        'day_of_week' => 1,
+    ]);
+    $afterSession = ScheduleSession::factory()->for($draft, 'version')->create([
+        'course_offering_id' => $offeringSplit->id,
+        'phase' => SessionPhase::AfterUts,
+        'day_of_week' => 2,
+    ]);
+    $beforeSession->lecturers()->sync([$lead->id => ['role' => 'lead']]);
+    $afterSession->lecturers()->sync([$partner->id => ['role' => 'partner']]);
+
+    app(ScheduleDraftService::class)->syncOfferings($this->period, [$offeringSplit->id]);
+
+    expect($beforeSession->fresh()->phase)->toBe(SessionPhase::BeforeUts)
+        ->and($afterSession->fresh()->phase)->toBe(SessionPhase::AfterUts)
+        ->and($draft->fresh()->lock_version)->toBe(4);
+});
+
+test('validateDraft menolak versi Resmi atau Arsip tanpa mengubah effective_from maupun schedule_issues', function () {
+    $official = ScheduleVersion::factory()->official()->for($this->period)->create([
+        'effective_from' => '2026-09-01',
+    ]);
+    $archived = ScheduleVersion::factory()->for($this->period)->create([
+        'status' => ScheduleVersionStatus::Archived,
+        'effective_from' => '2026-09-01',
+    ]);
+
+    $this->actingAs($this->admin)
+        ->from(route('admin.drafts.inspect', $official))
+        ->post(route('admin.drafts.validate', $official))
+        ->assertRedirect(route('admin.drafts.inspect', $official))
+        ->assertSessionHas('toast', fn (array $toast): bool => ($toast['type'] ?? null) === 'error');
+
+    $this->actingAs($this->admin)
+        ->from(route('admin.drafts.inspect', $archived))
+        ->post(route('admin.drafts.validate', $archived))
+        ->assertRedirect(route('admin.drafts.inspect', $archived))
+        ->assertSessionHas('toast', fn (array $toast): bool => ($toast['type'] ?? null) === 'error');
+
+    expect($official->fresh()->effective_from->toDateString())->toBe('2026-09-01')
+        ->and($archived->fresh()->effective_from->toDateString())->toBe('2026-09-01')
+        ->and(AuditLog::query()->where('action', 'schedule.checked')->whereIn('auditable_id', [$official->id, $archived->id])->exists())->toBeFalse();
+});
+
+test('pulihkan draf arsip yang ruangnya sudah dihapus membersihkan room_id agar tidak crash 500 saat validasi', function () {
+    $draft = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Archived]);
+    $room = Room::factory()->create(['name' => 'Ruang Lama']);
+    $session = ScheduleSession::factory()->for($draft, 'version')->create(['room_id' => $room->id]);
+
+    $room->delete();
+
+    app(ScheduleDraftService::class)->restoreDraft($draft);
+
+    expect($draft->fresh()->status)->toBe(ScheduleVersionStatus::Draft)
+        ->and($session->fresh()->room_id)->toBeNull();
+
+    $this->actingAs($this->admin)
+        ->post(route('admin.drafts.validate', $draft))
+        ->assertRedirect(route('admin.drafts.inspect', $draft));
+});
+
+test('tautan pasca penetapan tanggal mendatang menyertakan parameter versi dan filter temuan mempertahankan tab temuan', function () {
+    $futureOfficial = ScheduleVersion::factory()->official()->for($this->period)->create([
+        'version_no' => 7,
+        'effective_from' => '2026-11-20',
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('admin.drafts.published', $futureOfficial))
+        ->assertOk()
+        ->assertSee(route('admin.schedules.index', ['versi' => $futureOfficial->id]), false);
+
+    $draft = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Draft]);
+    $this->get(route('admin.drafts.inspect', [$draft, 'tinjau' => 'kelas', 'tingkat' => 'error']))
+        ->assertOk()
+        ->assertSee('name="bagian" value="temuan"', false)
+        ->assertSee('bagian=temuan', false);
+});
+
+test('tambah draf menyalin dari draf aktif jika sudah ada draf terbuka dan mengarahkan ke impor bila belum ada dasar jadwal', function () {
+    // Belum ada draf maupun jadwal resmi -> arahkan ke impor, tidak buat draf kosong buntu.
+    $this->actingAs($this->admin)
+        ->post(route('admin.drafts.store'))
+        ->assertRedirect(route('admin.imports.create'));
+
+    expect(ScheduleVersion::query()->count())->toBe(0);
+
+    // Jika sudah ada draf aktif -> Tambah Draf menyalin menjadi draf baru (multi-draf).
+    $v1 = app(ScheduleDraftService::class)->create($this->period, ScheduleSource::Manual);
+    ScheduleSession::factory()->for($v1, 'version')->create(['title' => 'Basis Data']);
+
+    $this->actingAs($this->admin)
+        ->post(route('admin.drafts.store'))
+        ->assertRedirect();
+
+    $v2 = ScheduleVersion::query()->whereKeyNot($v1->id)->sole();
+    expect($v2->based_on_version_id)->toBe($v1->id)
+        ->and($v2->sessions()->count())->toBe(1);
 });

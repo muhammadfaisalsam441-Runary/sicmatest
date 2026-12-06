@@ -271,3 +271,106 @@ test('baris dengan waktu, mata kuliah, dan pengampu sama tetapi ruang berbeda me
         ->and(collect($rows[1]->issues)->pluck('message')->implode(' '))->toContain('Mirip baris #2')->toContain('ruang berbeda')
         ->and($draft->sessions()->count())->toBe(2);
 });
+
+test('impor baris Sebelum UTS dan Setelah UTS pada jam dan ruang sama tidak dianggap duplikat', function () {
+    Lecturer::factory()->create(['name' => 'Budi Santoso']);
+    $service = app(ScheduleImportService::class);
+
+    $import = $service->store(scheduleCsv([
+        ['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'AE 107', 'Rina Kartika', 'Sebelum UTS'],
+        ['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'AE 107', 'Budi Santoso', 'Setelah UTS'],
+    ]), $this->period, $this->admin);
+
+    expect($import->summary['rows'])->toBe(2)
+        ->and($import->summary['skipped'])->toBe(0)
+        ->and($import->rows()->where('status', ImportRowStatus::Skipped)->count())->toBe(0);
+
+    $draft = $service->commit($import, $this->admin);
+
+    expect($draft->sessions()->count())->toBe(2)
+        ->and($draft->sessions()->pluck('phase')->map->value->sort()->values()->all())->toBe(['after_uts', 'before_uts']);
+});
+
+test('impor tanpa kolom opsional Mata Kuliah atau Ruang tidak crash 500 dan tidak mengunci hash', function () {
+    $csv = "Kelas,Kode MK,Hari,Jam,Dosen\nTekom C,TKM2301,Senin,07.30-10.00,Rina Kartika\n";
+    $file = UploadedFile::fake()->createWithContent('minimal.csv', $csv);
+
+    $import = app(ScheduleImportService::class)->store($file, $this->period, $this->admin);
+
+    expect($import->status)->toBe(ImportStatus::Checked)
+        ->and($import->summary['rows'])->toBe(1)
+        ->and($import->summary['errors'])->toBe(0);
+});
+
+test('impor file baru tidak menampilkan toast duplikat sedangkan unggah ulang menampilkannya', function () {
+    $this->withoutVite();
+    $file1 = scheduleCsv([['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'AE 107', 'Rina Kartika', '']]);
+    $file2 = scheduleCsv([['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'AE 107', 'Rina Kartika', '']]);
+
+    $this->actingAs($this->admin)
+        ->post(route('admin.imports.store'), ['period_id' => $this->period->id, 'file' => $file1])
+        ->assertRedirect()
+        ->assertSessionMissing('toast');
+
+    $this->actingAs($this->admin)
+        ->post(route('admin.imports.store'), ['period_id' => $this->period->id, 'file' => $file2])
+        ->assertRedirect()
+        ->assertSessionHas('toast', fn (array $toast): bool => ($toast['title'] ?? null) === 'File sudah pernah diimpor');
+});
+
+test('unggah ulang file yang sebelumnya hanya Warning memeriksa ulang setelah data master ruang dilengkapi', function () {
+    $service = app(ScheduleImportService::class);
+    $content = [['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '07.30-10.00', 'Lab Baru 99', 'Rina Kartika', '']];
+
+    $first = $service->store(scheduleCsv($content), $this->period, $this->admin);
+    expect($first->summary['warnings'])->toBe(1)
+        ->and($first->rows()->sole()->parsed['room_id'])->toBeNull();
+
+    $room = Room::factory()->create(['name' => 'Lab Baru 99']);
+
+    $rechecked = $service->store(scheduleCsv($content), $this->period, $this->admin);
+    expect($rechecked->id)->toBe($first->id)
+        ->and($rechecked->summary['warnings'])->toBe(0)
+        ->and($rechecked->rows()->sole()->parsed['room_id'])->toBe($room->id);
+});
+
+test('parser impor menolak jam di luar 00-23 atau menit di luar 00-59 sebagai error dan filter online mengecualikan baris error', function () {
+    $this->withoutVite();
+    $service = app(ScheduleImportService::class);
+
+    $import = $service->store(scheduleCsv([
+        ['Tekom C', 'TKM2301', 'Pemrograman Web', 'Senin', '24.00-25.00', 'AE 107', 'Rina Kartika', ''],
+        ['Kelas Hantu', 'TKM2301', 'Pemrograman Web', 'Selasa', '07.30-10.00', 'Online', 'Rina Kartika', ''],
+        ['PTIK B', 'TKM2305', 'Sistem Operasi', 'Selasa', '07.30-10.00', 'Online', 'Rina Kartika', ''],
+    ]), $this->period, $this->admin);
+
+    $rows = $import->rows()->orderBy('row_no')->get();
+    expect($rows[0]->status)->toBe(ImportRowStatus::Error)
+        ->and($import->summary['online'])->toBe(1);
+
+    $response = $this->actingAs($this->admin)
+        ->get(route('admin.imports.show', [$import, 'filter' => 'online']))
+        ->assertOk();
+
+    expect($response->viewData('rows')->total())->toBe(1);
+});
+
+test('halaman impor berstatus Failed menampilkan alert bahaya beserta pesan galat', function () {
+    $this->withoutVite();
+    $failedImport = Import::create([
+        'period_id' => $this->period->id,
+        'original_name' => 'rusak.xlsx',
+        'file_path' => 'imports/rusak.xlsx',
+        'file_hash' => hash('sha256', 'rusak'),
+        'status' => ImportStatus::Failed,
+        'summary' => ['error' => 'Header templat tidak ditemukan.'],
+        'created_by' => $this->admin->id,
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('admin.imports.show', $failedImport))
+        ->assertOk()
+        ->assertSee('Impor file gagal diproses')
+        ->assertSee('Header templat tidak ditemukan.')
+        ->assertDontSee('Hasil baca belum otomatis siap ditetapkan');
+});

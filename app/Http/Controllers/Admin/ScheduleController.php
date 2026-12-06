@@ -44,7 +44,8 @@ class ScheduleController extends Controller
         abort_if($request->integer('draf') && $candidate === null, 404);
 
         $day = $request->integer('hari') ?: null;
-        $prodi = trim((string) $request->query('prodi'));
+        $rawProdi = trim((string) $request->query('prodi'));
+        $prodi = $rawProdi !== '' ? (ClassGroup::normalizedProgram($rawProdi) ?? $rawProdi) : '';
         $cohortYear = $request->integer('angkatan') ?: null;
         $classGroupId = $request->integer('kelas') ?: null;
         $lecturerId = $request->integer('dosen') ?: null;
@@ -55,9 +56,13 @@ class ScheduleController extends Controller
             ->whereNotNull('study_program')
             ->where('study_program', '!=', '')
             ->distinct()
-            ->orderBy('study_program')
-            ->pluck('study_program', 'study_program')
-            ->map(ClassGroup::studyProgramLabel(...))
+            ->pluck('study_program')
+            ->mapWithKeys(function (string $program): array {
+                $canonical = ClassGroup::normalizedProgram($program) ?? trim($program);
+
+                return [$canonical => ClassGroup::studyProgramLabel($canonical)];
+            })
+            ->sort()
             ->all();
 
         $cohortYears = ClassGroup::query()

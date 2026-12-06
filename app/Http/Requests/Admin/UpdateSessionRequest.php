@@ -25,9 +25,15 @@ class UpdateSessionRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
+        $mode = (string) $this->input('mode');
+        $isUnscheduled = $mode === SessionMode::Unscheduled->value;
+        $isOffline = $mode === SessionMode::Offline->value;
+
         $this->merge([
-            'start_time' => $this->input('start_time') ? str_replace('.', ':', (string) $this->input('start_time')) : null,
-            'end_time' => $this->input('end_time') ? str_replace('.', ':', (string) $this->input('end_time')) : null,
+            'day_of_week' => $isUnscheduled ? null : ($this->input('day_of_week') !== '' ? $this->input('day_of_week') : null),
+            'start_time' => $isUnscheduled ? null : ($this->input('start_time') ? str_replace('.', ':', (string) $this->input('start_time')) : null),
+            'end_time' => $isUnscheduled ? null : ($this->input('end_time') ? str_replace('.', ':', (string) $this->input('end_time')) : null),
+            'room_id' => $isOffline ? ($this->input('room_id') !== '' ? $this->input('room_id') : null) : null,
         ]);
     }
 

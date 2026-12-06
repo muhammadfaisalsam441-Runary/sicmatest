@@ -33,6 +33,7 @@ x-laravel: &laravel
     VITE_REVERB_SCHEME: ${VITE_REVERB_SCHEME:-http}
     SICMA_SCHEDULER_MODE: queue
     DB_QUEUE_RETRY_AFTER: 300
+    REDIS_QUEUE_RETRY_AFTER: 300
     LOG_CHANNEL: stderr
   volumes:
     - ./.env:/var/www/html/.env

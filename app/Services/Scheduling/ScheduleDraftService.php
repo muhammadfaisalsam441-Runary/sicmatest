@@ -189,14 +189,25 @@ class ScheduleDraftService
                 'lock_version' => $version->lock_version + 1,
             ])->save();
 
+            $clearedRooms = $version->sessions()
+                ->whereNotNull('room_id')
+                ->whereDoesntHave('room')
+                ->update(['room_id' => null]);
+
             if ($period->active_draft_version_id === null) {
                 $period->forceFill(['active_draft_version_id' => $version->id])->save();
             }
 
-            $this->audit->log('schedule.draft_restored', $version, ['status' => ScheduleVersionStatus::Archived->value], [
+            $after = [
                 'status' => ScheduleVersionStatus::Draft->value,
                 'version_no' => $version->version_no,
-            ]);
+            ];
+
+            if ($clearedRooms > 0) {
+                $after['cleared_deleted_room_sessions'] = $clearedRooms;
+            }
+
+            $this->audit->log('schedule.draft_restored', $version, ['status' => ScheduleVersionStatus::Archived->value], $after);
 
             return $version;
         });
@@ -414,22 +425,39 @@ class ScheduleDraftService
         }
 
         $created = DB::transaction(function () use ($session, $participant, $note): ?ScheduleSession {
+            $originCourseId = $session->courseOffering?->course_id;
+            $originOfferingId = $session->course_offering_id;
+            $originBelongedToSplitParticipant = $session->courseOffering !== null
+                && $session->courseOffering->class_group_id === $participant->id;
+
             $session->participants()->detach($participant->id);
+
+            if ($originBelongedToSplitParticipant && $originCourseId !== null) {
+                $remainingParticipantIds = $session->participants()->pluck('class_groups.id');
+                $replacementOfferingId = CourseOffering::query()
+                    ->where('period_id', $session->version->period_id)
+                    ->where('course_id', $originCourseId)
+                    ->whereIn('class_group_id', $remainingParticipantIds)
+                    ->value('id');
+
+                $session->forceFill(['course_offering_id' => $replacementOfferingId])->save();
+            }
 
             $normalizedTitle = Str::lower(Str::squish($session->title));
             $alreadyInOtherSession = $session->version->sessions()
                 ->whereKeyNot($session->id)
                 ->whereHas('participants', fn ($query) => $query->whereKey($participant->id))
-                ->get(['id', 'title'])
-                ->contains(fn (ScheduleSession $other): bool => Str::lower(Str::squish($other->title)) === $normalizedTitle);
+                ->get(['id', 'title', 'phase'])
+                ->contains(fn (ScheduleSession $other): bool => Str::lower(Str::squish($other->title)) === $normalizedTitle
+                    && $this->phasesOverlap($session->phase, $other->phase));
 
             $created = null;
             if (! $alreadyInOtherSession) {
-                $offeringId = $session->course_offering_id;
-                if ($session->courseOffering?->course_id !== null) {
+                $offeringId = $originBelongedToSplitParticipant ? $originOfferingId : $session->course_offering_id;
+                if ($originCourseId !== null) {
                     $matchingOffering = CourseOffering::query()
                         ->where('period_id', $session->version->period_id)
-                        ->where('course_id', $session->courseOffering->course_id)
+                        ->where('course_id', $originCourseId)
                         ->where('class_group_id', $participant->id)
                         ->first();
                     if ($matchingOffering !== null) {
@@ -657,6 +685,7 @@ class ScheduleDraftService
                 continue;
             }
 
+            $modified = false;
             $sessionsByOffering = $sessions->groupBy('course_offering_id');
 
             foreach ($sessionsByOffering as $offeringId => $offeringSessions) {
@@ -666,16 +695,23 @@ class ScheduleDraftService
                 }
 
                 $assignments = $offering->teachingAssignments;
+                $isSingleSession = $offeringSessions->count() === 1;
 
                 foreach ($offeringSessions as $session) {
-                    if ($assignments->isNotEmpty()) {
-                        $uniquePhases = $assignments->pluck('phase')->unique();
-                        if ($uniquePhases->count() === 1) {
-                            $session->phase = $uniquePhases->first();
-                        } elseif ($offeringSessions->count() === 1) {
-                            $session->phase = SessionPhase::Full;
+                    if ($isSingleSession) {
+                        $targetPhase = $assignments->isEmpty()
+                            ? SessionPhase::Full
+                            : (function () use ($assignments): SessionPhase {
+                                $uniquePhases = $assignments->pluck('phase')->unique()->values();
+
+                                return $uniquePhases->count() === 1 ? $uniquePhases->first() : SessionPhase::Full;
+                            })();
+
+                        if ($session->phase !== $targetPhase) {
+                            $session->phase = $targetPhase;
+                            $session->save();
+                            $modified = true;
                         }
-                        $session->save();
                     }
 
                     $team = $assignments->filter(fn (TeachingAssignment $assignment): bool => $session->phase === SessionPhase::Full
@@ -683,14 +719,26 @@ class ScheduleDraftService
                         || $session->phase === $assignment->phase
                     );
 
-                    $session->lecturers()->sync($team->mapWithKeys(fn (TeachingAssignment $assignment): array => [
+                    $syncResult = $session->lecturers()->sync($team->mapWithKeys(fn (TeachingAssignment $assignment): array => [
                         $assignment->lecturer_id => ['role' => $assignment->role->value],
                     ])->all());
+
+                    if ($syncResult['attached'] !== [] || $syncResult['detached'] !== [] || $syncResult['updated'] !== []) {
+                        $modified = true;
+                    }
                 }
             }
 
-            $this->validator->validate($draft);
+            if ($modified) {
+                $draft->increment('lock_version');
+                $this->validator->validate($draft->fresh());
+            }
         }
+    }
+
+    private function phasesOverlap(SessionPhase $a, SessionPhase $b): bool
+    {
+        return $a === SessionPhase::Full || $b === SessionPhase::Full || $a === $b;
     }
 
     private function assertDraft(ScheduleVersion $version): void

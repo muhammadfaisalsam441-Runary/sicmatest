@@ -15,6 +15,7 @@
             'TEACHING_DAY_NOT_ALLOWED' => 'Hari kuliah tidak diizinkan',
             'FRIDAY_BREAK_CONFLICT' => 'Bentrok jeda Jumat',
             'SESSION_WITHOUT_ROOM' => 'Sesi luring tanpa ruang',
+            'ROOM_UNAVAILABLE' => 'Ruang tidak tersedia / dihapus',
             'ROOM_CONFLICT' => 'Bentrok ruang',
             'LECTURER_CONFLICT' => 'Bentrok dosen',
             'CLASS_CONFLICT' => 'Bentrok kelas',
@@ -31,9 +32,12 @@
             'REPEAT_MERGE_SUGGESTION' => 'Saran gabung kelas mengulang',
         ];
         $issueOptions = $issues->pluck('code')->unique()->sort()->mapWithKeys(fn (string $code) => [$code => $issueLabels[$code] ?? $code]);
-        $defaultInspectionSection = (request()->filled('tingkat') || request()->filled('jenis') || request()->filled('keparahan') || request()->filled('kategori'))
-            ? 'temuan'
-            : (request()->filled('tinjau') ? 'tinjauan' : ($filteredIssues->isNotEmpty() ? 'temuan' : 'tinjauan'));
+        $requestedSection = request()->query('bagian');
+        $defaultInspectionSection = in_array($requestedSection, ['temuan', 'tinjauan'], true)
+            ? $requestedSection
+            : ((request()->filled('tingkat') || request()->filled('jenis') || request()->filled('keparahan') || request()->filled('kategori'))
+                ? 'temuan'
+                : (request()->filled('tinjau') ? 'tinjauan' : ($filteredIssues->isNotEmpty() ? 'temuan' : 'tinjauan')));
     @endphp
     <div class="flex flex-col gap-4 admin-page-stack">
         <x-page-header :title="'Pemeriksaan Draf v'.$version->version_no">
@@ -135,6 +139,7 @@
             <div x-show="section === 'temuan'">
                 <x-card padding="p-4" class="admin-table-card flex flex-col gap-3">
                     <form method="GET" action="{{ route('admin.drafts.inspect', $version) }}" class="flex flex-wrap items-center gap-2">
+                        <input type="hidden" name="bagian" value="temuan">
                         <input type="hidden" name="tinjau" value="{{ $view }}">
                         <select name="tingkat"
                                 aria-label="Tingkat temuan"
@@ -154,7 +159,7 @@
                             @endforeach
                         </select>
                         @if (request()->filled('tingkat') || request()->filled('jenis'))
-                            <x-button variant="secondary" size="sm" :href="route('admin.drafts.inspect', [$version, 'tinjau' => $view])">Reset</x-button>
+                            <x-button variant="secondary" size="sm" :href="route('admin.drafts.inspect', [$version, 'tinjau' => $view, 'bagian' => 'temuan'])">Reset</x-button>
                         @endif
                     </form>
 
@@ -206,7 +211,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <nav aria-label="Pengelompokan jadwal" class="inline-flex items-center rounded-control border border-border bg-page p-0.5 text-xs font-semibold">
                             @foreach (['kelas' => 'Per kelas', 'dosen' => 'Per dosen', 'ruang' => 'Per ruang'] as $key => $label)
-                                <a href="{{ route('admin.drafts.inspect', [$version, 'tinjau' => $key]) }}"
+                                <a href="{{ route('admin.drafts.inspect', [$version, 'tinjau' => $key, 'bagian' => 'tinjauan']) }}"
                                    @if ($view === $key) aria-current="page" @endif
                                    @class([
                                        'rounded-[6px] px-2.5 py-1 transition',

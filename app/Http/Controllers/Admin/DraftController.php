@@ -35,23 +35,32 @@ use Throwable;
 class DraftController extends Controller
 {
     /**
-     * Buat draf revisi dari jadwal resmi yang berlaku.
+     * Buat draf revisi baru dari draf aktif atau jadwal resmi yang berlaku.
      */
     public function store(ScheduleDraftService $drafts): RedirectResponse
     {
         $period = Period::query()->active()->firstOrFail();
-        $existing = $period->resolveActiveDraft();
+        $base = $period->resolveActiveDraft()
+            ?? $period->scheduleVersions()->official()->latest('version_no')->first();
 
-        if ($existing !== null) {
-            return to_route('admin.drafts.show', $existing)->with('toast', ['type' => 'info', 'title' => "Draf v{$existing->version_no} masih terbuka", 'message' => 'Lanjutkan draf ini, arsipkan dulu, atau tetapkan sebelum membuat revisi baru.']);
+        if ($base === null) {
+            return to_route('admin.imports.create')->with('toast', [
+                'type' => 'info',
+                'title' => 'Belum ada dasar jadwal untuk draf manual',
+                'message' => 'Impor file Excel/CSV atau jalankan Susun Otomatis terlebih dahulu.',
+            ]);
         }
 
-        $draft = $drafts->create($period, ScheduleSource::Manual, $period->scheduleVersions()->official()->latest('version_no')->first());
+        $draft = $drafts->create($period, ScheduleSource::Manual, $base);
 
-        return to_route('admin.drafts.show', $draft)->with('toast', ['type' => 'success', 'title' => "Draf v{$draft->version_no} dibuat", 'message' => 'Jadwal resmi tetap berlaku sampai draf ditetapkan.']);
+        return to_route('admin.drafts.show', $draft)->with('toast', [
+            'type' => 'success',
+            'title' => "Draf v{$draft->version_no} dibuat",
+            'message' => "Disalin dari v{$base->version_no}. Jadwal resmi tetap berlaku sampai draf ditetapkan.",
+        ]);
     }
 
-    public function inspections(ScheduleDraftMetricsService $metrics): View
+    public function inspections(ScheduleDraftMetricsService $metrics, ScheduleValidator $validator): View
     {
         $period = Period::query()->active()->first();
         $activeDraftId = $period?->resolveActiveDraft()?->id;
@@ -68,9 +77,11 @@ class DraftController extends Controller
 
         return view('admin.drafts.inspections', [
             'period' => $period,
+            'official' => $official,
             'versions' => $versions,
             'activeDraftId' => $activeDraftId,
             'draftMetrics' => $metrics->summarizeMany($versions, $official),
+            'reviewStatuses' => $validator->reviewStatusMany($versions),
         ]);
     }
 
@@ -159,9 +170,12 @@ class DraftController extends Controller
             ->when(in_array($request->query('tingkat'), ['error', 'warning'], true), fn ($rows) => $rows->filter(fn ($issue) => $issue->severity->value === $request->query('tingkat')))
             ->when($request->filled('jenis'), fn ($rows) => $rows->where('code', $request->query('jenis')));
 
+        $isDraft = in_array($version->status, [ScheduleVersionStatus::Draft, ScheduleVersionStatus::Ready], true);
+        $canEditSession = $isDraft && $editing !== null && ! $editing->is_locked;
+
         return view($inspection ? 'admin.drafts.inspection' : 'admin.drafts.show', [
             'version' => $version,
-            'isDraft' => in_array($version->status, [ScheduleVersionStatus::Draft, ScheduleVersionStatus::Ready], true),
+            'isDraft' => $isDraft,
             'view' => $view,
             'sessions' => $sessions,
             'groups' => $groups,
@@ -170,9 +184,9 @@ class DraftController extends Controller
             'reviewStatus' => $validator->reviewStatus($version),
             'problemSessionIds' => $problemSessionIds,
             'editing' => $editing,
-            'alternatives' => $editing ? $drafts->alternativeRooms($editing) : collect(),
-            'mergeCandidates' => $editing ? $drafts->mergeCandidates($editing) : collect(),
-            'attachableClasses' => $editing
+            'alternatives' => $canEditSession ? $drafts->alternativeRooms($editing) : collect(),
+            'mergeCandidates' => $canEditSession ? $drafts->mergeCandidates($editing) : collect(),
+            'attachableClasses' => $canEditSession
                 ? ClassGroup::query()
                     ->where('is_active', true)
                     ->whereNotIn('id', $editing->participants->modelKeys())
@@ -245,36 +259,86 @@ class DraftController extends Controller
     {
         $view = $request->query('tinjau');
         $view = is_string($view) && isset(ScheduleExportService::GROUP_LABELS[$view]) ? $view : 'kelas';
+
+        $day = $request->integer('hari') ?: null;
+        $prodi = trim((string) $request->query('prodi'));
+        $cohortYear = $request->integer('angkatan') ?: null;
+        $classGroupId = $request->integer('kelas') ?: null;
+        $lecturerId = $request->integer('dosen') ?: null;
+        $roomId = $request->integer('ruang') ?: null;
+        $keyword = trim((string) $request->query('q'));
+
+        if (($prodi !== '' || $cohortYear !== null) && $classGroupId !== null) {
+            $classMatchesScope = ClassGroup::query()
+                ->whereKey($classGroupId)
+                ->when($prodi !== '', fn ($query) => $query->whereStudyProgramMatches($prodi))
+                ->when($cohortYear !== null, fn ($query) => $query->where('cohort_year', $cohortYear))
+                ->exists();
+
+            if (! $classMatchesScope) {
+                $classGroupId = null;
+            }
+        }
+
         $sessions = $version->sessions()
             ->with(['room', 'participants', 'lecturers', 'courseOffering.course'])
             ->orderByRaw('day_of_week is null')
             ->orderBy('day_of_week')
             ->orderBy('start_minute')
             ->orderBy('id')
-            ->when($request->integer('hari'), fn ($query, $day) => $query->where('day_of_week', $day))
-            ->when($request->filled('prodi'), fn ($query) => $query->whereHas('participants', fn ($q) => $q->where(fn ($sq) => $sq
-                ->where('study_program', trim((string) $request->query('prodi')))
-                ->orWhere('study_program', 'like', '%'.trim((string) $request->query('prodi')).'%'))))
-            ->when($request->integer('angkatan'), fn ($query, $year) => $query->whereHas('participants', fn ($q) => $q->where('cohort_year', $year)))
-            ->when($request->integer('kelas'), fn ($query, $id) => $query->whereHas('participants', fn ($q) => $q->whereKey($id)))
-            ->when($request->integer('dosen'), fn ($query, $id) => $query->whereHas('lecturers', fn ($q) => $q->whereKey($id)))
-            ->when($request->integer('ruang'), fn ($query, $id) => $query->where('room_id', $id))
-            ->when($request->filled('q'), fn ($query) => $query->where(fn ($q) => $q->where('title', 'like', '%'.trim((string) $request->query('q')).'%')
-                ->orWhereHas('participants', fn ($q) => $q->where('name', 'like', '%'.trim((string) $request->query('q')).'%'))
-                ->orWhereHas('lecturers', fn ($q) => $q->where('name', 'like', '%'.trim((string) $request->query('q')).'%'))
-                ->orWhereHas('room', fn ($q) => $q->where('name', 'like', '%'.trim((string) $request->query('q')).'%'))))
+            ->when($day, fn ($query, $day) => $query->where('day_of_week', $day))
+            ->when($prodi !== '', fn ($query) => $query->whereHas('participants', fn ($q) => $q->whereStudyProgramMatches($prodi)))
+            ->when($cohortYear, fn ($query, $year) => $query->whereHas('participants', fn ($q) => $q->where('cohort_year', $year)))
+            ->when($classGroupId, fn ($query, $id) => $query->whereHas('participants', fn ($q) => $q->whereKey($id)))
+            ->when($lecturerId, fn ($query, $id) => $query->whereHas('lecturers', fn ($q) => $q->whereKey($id)))
+            ->when($roomId, fn ($query, $id) => $query->where('room_id', $id))
+            ->when($keyword !== '', fn ($query) => $query->where(fn ($q) => $q->where('title', 'like', "%{$keyword}%")
+                ->orWhereHas('participants', fn ($q) => $q->where('name', 'like', "%{$keyword}%"))
+                ->orWhereHas('lecturers', fn ($q) => $q->where('name', 'like', "%{$keyword}%"))
+                ->orWhereHas('room', fn ($q) => $q->where('name', 'like', "%{$keyword}%"))))
             ->get();
 
+        $normalizedProdi = $prodi !== '' ? ClassGroup::normalizedProgram($prodi) : null;
+        $prodiLower = mb_strtolower($prodi);
+
         $groups = match ($view) {
-            'dosen' => $sessions->flatMap(fn (ScheduleSession $session) => collect($session->lecturers->pluck('name')->all() ?: ['Tanpa dosen'])->map(fn (string $name) => [$name, $session]))
-                ->groupBy(0)->map(fn ($rows) => $rows->pluck(1))->sortKeys(),
+            'dosen' => $sessions->flatMap(function (ScheduleSession $session) use ($lecturerId) {
+                $matchedLecturers = $lecturerId !== null
+                    ? $session->lecturers->where('id', $lecturerId)
+                    : $session->lecturers;
+
+                return collect($matchedLecturers->pluck('name')->all() ?: ['Tanpa dosen'])
+                    ->map(fn (string $name): array => [$name, $session]);
+            })->groupBy(0)->map(fn ($rows) => $rows->pluck(1))->sortKeys(),
             'ruang' => $sessions->groupBy(fn (ScheduleSession $session): string => match ($session->mode) {
                 SessionMode::Online => 'Online',
                 SessionMode::Unscheduled => 'Belum terjadwal',
                 default => $session->room?->name ?? 'Tanpa ruang',
             })->sortKeys(SORT_NATURAL),
-            default => $sessions->flatMap(fn (ScheduleSession $session) => collect($session->participants->pluck('name')->all() ?: ['Tanpa kelas'])->map(fn (string $name) => [$name, $session]))
-                ->groupBy(0)->map(fn ($rows) => $rows->pluck(1))->sortKeys(SORT_NATURAL),
+            default => $sessions->flatMap(function (ScheduleSession $session) use ($classGroupId, $prodi, $normalizedProdi, $prodiLower, $cohortYear) {
+                $matchedParticipants = $session->participants;
+
+                if ($classGroupId !== null) {
+                    $matchedParticipants = $matchedParticipants->where('id', $classGroupId);
+                } else {
+                    if ($prodi !== '') {
+                        $matchedParticipants = $matchedParticipants->filter(function (ClassGroup $group) use ($normalizedProdi, $prodiLower): bool {
+                            if ($normalizedProdi !== null && ClassGroup::normalizedProgram($group->study_program) === $normalizedProdi) {
+                                return true;
+                            }
+
+                            return str_contains(mb_strtolower((string) $group->study_program), $prodiLower);
+                        });
+                    }
+
+                    if ($cohortYear !== null) {
+                        $matchedParticipants = $matchedParticipants->where('cohort_year', $cohortYear);
+                    }
+                }
+
+                return collect($matchedParticipants->pluck('name')->all() ?: ['Tanpa kelas'])
+                    ->map(fn (string $name): array => [$name, $session]);
+            })->groupBy(0)->map(fn ($rows) => $rows->pluck(1))->sortKeys(SORT_NATURAL),
         };
 
         return [$view, $sessions, $groups];
@@ -385,6 +449,13 @@ class DraftController extends Controller
 
     public function validateDraft(ScheduleVersion $version, ScheduleValidator $validator): RedirectResponse
     {
+        if (! in_array($version->status, [ScheduleVersionStatus::Draft, ScheduleVersionStatus::Ready], true)) {
+            return back()->with('toast', [
+                'type' => 'error',
+                'title' => 'Pemeriksaan ulang hanya dapat dilakukan pada draf.',
+            ]);
+        }
+
         $blocking = $this->revalidateDraft($version, $validator);
 
         return to_route('admin.drafts.inspect', $version)->with('toast', [

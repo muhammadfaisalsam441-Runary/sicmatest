@@ -7,7 +7,7 @@
         <x-page-header title="Daftar & Pemeriksaan Draf Jadwal" :subtitle="$period?->name ?? 'Belum ada semester aktif'">
             <x-slot:actions>
                 <x-button variant="secondary" icon="sparkles" :href="route('admin.scheduler.create', ['susun' => 1])">Susun Otomatis</x-button>
-                @if ($period && $versions->isEmpty())
+                @if ($period && $versions->isEmpty() && ($official ?? null))
                     <form method="POST" action="{{ route('admin.drafts.store') }}">
                         @csrf
                         <x-button type="submit" icon="plus">Buat Draf Manual</x-button>
@@ -21,6 +21,15 @@
             @php
                 $isActive = ($activeDraftId ?? null) === $version->id;
                 $metric = $draftMetrics[$version->id] ?? null;
+                $status = $reviewStatuses[$version->id] ?? null;
+                $badgeVariant = ($status['ready'] ?? false)
+                    ? 'success'
+                    : (! ($status['current'] ?? false) ? 'neutral' : 'warning');
+                $badgeLabel = ($status['ready'] ?? false)
+                    ? ($status['label'] ?? 'Siap ditetapkan')
+                    : (! ($status['current'] ?? false)
+                        ? ($status['label'] ?? 'Belum diperiksa')
+                        : ($status['errors'] ?? $version->issues_count).' temuan wajib');
             @endphp
             <x-card class="flex flex-col gap-3.5 {{ $isActive ? 'border-primary/40 bg-primary-soft/20' : '' }}">
                 <div class="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
@@ -56,8 +65,8 @@
                     </div>
 
                     <div class="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
-                        <x-status-badge :variant="$version->issues_count === 0 ? 'success' : 'warning'">
-                            {{ $version->issues_count === 0 ? '0 masalah wajib' : $version->issues_count.' temuan wajib' }}
+                        <x-status-badge :variant="$badgeVariant">
+                            {{ $badgeLabel }}
                         </x-status-badge>
                         @if ($metric)
                             <x-status-badge :variant="$metric['variant']" :title="$metric['summary_tooltip']">

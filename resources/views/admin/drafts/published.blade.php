@@ -30,7 +30,7 @@
         </x-card>
 
         <div class="flex flex-wrap gap-3">
-            <x-button :href="route('admin.schedules.index')">Lihat jadwal resmi v{{ $version->version_no }}</x-button>
+            <x-button :href="route('admin.schedules.index', $version->effective_from->isFuture() ? ['versi' => $version->id] : [])">Lihat jadwal resmi v{{ $version->version_no }}</x-button>
             <form method="POST" action="{{ route('admin.drafts.store') }}">
                 @csrf
                 <x-button type="submit" variant="secondary">Susun revisi berikutnya</x-button>

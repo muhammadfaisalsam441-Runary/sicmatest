@@ -1,4 +1,5 @@
 @use('App\Enums\OptimizationJobStatus')
+@use('App\Models\Academic\ClassGroup')
 @use('App\Services\Scheduling\SchedulerService')
 @use('App\Support\Wita')
 @extends('layouts.admin')
@@ -37,10 +38,12 @@
                     <x-button variant="secondary" size="sm" icon="upload" x-data x-on:click="$dispatch('open-modal', 'import-schedule-modal')">
                         Impor Excel / CSV
                     </x-button>
-                    <form method="POST" action="{{ route('admin.drafts.store') }}">
-                        @csrf
-                        <x-button type="submit" variant="secondary" size="sm" icon="plus">Tambah Draf</x-button>
-                    </form>
+                    @if ($official || $activeDraft)
+                        <form method="POST" action="{{ route('admin.drafts.store') }}">
+                            @csrf
+                            <x-button type="submit" variant="secondary" size="sm" icon="plus">Tambah Draf</x-button>
+                        </form>
+                    @endif
                     <x-button variant="soft" size="sm" icon="history" x-data x-on:click="$dispatch('open-modal', 'scheduler-history-modal')">
                         Riwayat
                     </x-button>
@@ -148,10 +151,12 @@
                         <x-button variant="secondary" size="sm" icon="upload" x-data x-on:click="$dispatch('open-modal', 'import-schedule-modal')">
                             Impor Excel / CSV
                         </x-button>
-                        <form method="POST" action="{{ route('admin.drafts.store') }}">
-                            @csrf
-                            <x-button type="submit" variant="secondary" size="sm" icon="plus">Buat Draf Manual</x-button>
-                        </form>
+                        @if ($official)
+                            <form method="POST" action="{{ route('admin.drafts.store') }}">
+                                @csrf
+                                <x-button type="submit" variant="secondary" size="sm" icon="plus">Buat Draf Manual</x-button>
+                            </form>
+                        @endif
                     </div>
                 </x-empty-state>
             @else
@@ -267,6 +272,15 @@
                             @foreach ($otherVersions as $version)
                                 @php
                                     $metric = $draftMetrics[$version->id] ?? null;
+                                    $status = $reviewStatuses[$version->id] ?? null;
+                                    $otherBadgeVariant = ($status['ready'] ?? false)
+                                        ? 'success'
+                                        : (! ($status['current'] ?? false) ? 'neutral' : 'warning');
+                                    $otherBadgeLabel = ($status['ready'] ?? false)
+                                        ? ($status['label'] ?? 'Siap ditetapkan')
+                                        : (! ($status['current'] ?? false)
+                                            ? ($status['label'] ?? 'Belum diperiksa')
+                                            : ($status['errors'] ?? $version->issues_count).' temuan wajib');
                                 @endphp
                                 <div class="flex flex-col gap-3 px-6 py-4 transition hover:bg-page/40 lg:flex-row lg:items-center lg:justify-between">
                                     <div class="min-w-0 flex flex-col gap-1.5">
@@ -285,8 +299,8 @@
                                                     title="Ubah label draf">
                                                 <i data-lucide="pencil" class="size-3.5" aria-hidden="true"></i>
                                             </button>
-                                            <x-status-badge :variant="$version->issues_count === 0 ? 'success' : 'warning'">
-                                                {{ $version->issues_count === 0 ? '0 masalah wajib' : $version->issues_count.' temuan wajib' }}
+                                            <x-status-badge :variant="$otherBadgeVariant">
+                                                {{ $otherBadgeLabel }}
                                             </x-status-badge>
                                             @if ($metric)
                                                 <x-status-badge :variant="$metric['variant']" :title="$metric['summary_tooltip']">
@@ -378,17 +392,27 @@
                     </div>
 
                     @php
+                        $canonicalProdiOf = fn (ClassGroup $c): string => ClassGroup::normalizedProgram($c->study_program) ?? 'Program Studi Lainnya';
                         $groupedClasses = $classGroups->groupBy([
-                            fn ($c) => $c->study_program ?: 'Program Studi Lainnya',
-                            fn ($c) => $c->cohort_year ? 'Angkatan '.$c->cohort_year : 'Lainnya / Khusus',
+                            $canonicalProdiOf,
+                            fn (ClassGroup $c): string => $c->cohort_year ? 'Angkatan '.$c->cohort_year : 'Lainnya / Khusus',
                         ]);
-                        $studyPrograms = $classGroups->pluck('study_program')->filter()->unique()->values();
-                        $searchableClasses = $classGroups->map(fn ($c) => [
-                            'name' => strtolower($c->name),
-                            'prodi' => $c->study_program ?: 'Program Studi Lainnya',
-                            'prodiLower' => strtolower($c->study_program ?? ''),
-                            'cohort' => (string) ($c->cohort_year ?? ''),
-                        ])->values();
+                        $studyPrograms = $classGroups
+                            ->map(fn (ClassGroup $c): ?string => ClassGroup::normalizedProgram($c->study_program))
+                            ->filter()
+                            ->unique()
+                            ->sort()
+                            ->values();
+                        $searchableClasses = $classGroups->map(function (ClassGroup $c) use ($canonicalProdiOf): array {
+                            $canonical = $canonicalProdiOf($c);
+
+                            return [
+                                'name' => strtolower($c->name),
+                                'prodi' => $canonical,
+                                'prodiLower' => strtolower(trim($canonical.' '.ClassGroup::shortProgram($c->study_program))),
+                                'cohort' => (string) ($c->cohort_year ?? ''),
+                            ];
+                        })->values();
                     @endphp
 
                     <div x-show="scope === 'kelas'"
@@ -496,7 +520,7 @@
                                             @click="prodiFilter = @js($prodiName)"
                                             :class="prodiFilter === @js($prodiName) ? 'bg-primary text-white font-semibold' : 'bg-surface text-muted border border-border hover:bg-page hover:text-ink'"
                                             class="cursor-pointer rounded-control px-2.5 py-1 text-xs whitespace-nowrap transition">
-                                        {{ in_array($prodiName, ['PTIK', 'Pendidikan Teknik Informatika dan Komputer'], true) ? 'PTIK' : (in_array($prodiName, ['TEKOM', 'Teknik Komputer'], true) ? 'TEKOM' : $prodiName) }}
+                                        {{ ClassGroup::shortProgram($prodiName) }}
                                     </button>
                                 @endforeach
                             </div>
@@ -516,8 +540,9 @@
                                         @php
                                             $cohortIds = $classes->pluck('id')->map(fn ($id) => (string) $id)->values();
                                             $classNamesLower = $classes->pluck('name')->map(fn ($n) => strtolower($n))->values();
+                                            $prodiSearchKey = strtolower(trim($prodiName.' '.ClassGroup::shortProgram($prodiName)));
                                         @endphp
-                                        <div x-show="isGroupVisible(@js($classNamesLower), @js(strtolower($prodiName)), @js((string) $classes->first()?->cohort_year))"
+                                        <div x-show="isGroupVisible(@js($classNamesLower), @js($prodiSearchKey), @js((string) $classes->first()?->cohort_year))"
                                              class="flex flex-col gap-2 rounded-control border border-border bg-surface p-3 transition">
                                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                                                 <div class="flex items-center gap-2">
@@ -537,7 +562,7 @@
 
                                             <div class="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-2 md:grid-cols-4">
                                                 @foreach ($classes as $class)
-                                                    <div x-show="matchesSearch(@js(strtolower($class->name)), @js(strtolower($class->study_program ?? '')), @js((string) ($class->cohort_year ?? '')))">
+                                                    <div x-show="matchesSearch(@js(strtolower($class->name)), @js($prodiSearchKey), @js((string) ($class->cohort_year ?? '')))">
                                                         <label class="flex cursor-pointer items-center gap-2 rounded-control border px-2.5 py-1.5 text-xs font-medium transition select-none"
                                                                :class="selected.includes('{{ $class->id }}') ? 'border-primary bg-primary-soft/50 text-primary font-semibold ring-1 ring-primary/30' : 'border-border/80 bg-page text-ink hover:border-primary/40 hover:bg-surface'">
                                                             <input type="checkbox"
@@ -679,8 +704,23 @@
                                 {{ SchedulerService::SCOPES[$job->scope['type'] ?? 'semester'] ?? '' }} • {{ $job->time_limit_seconds }} detik • {{ $job->creator?->name }} • {{ Wita::stamp($job->created_at) }}
                             </span>
                         </div>
-                        <x-status-badge :variant="match ($job->status) { OptimizationJobStatus::Finished => isset($job->result['draft_version_id']) ? 'success' : 'danger', OptimizationJobStatus::Failed => 'danger', OptimizationJobStatus::Cancelled => 'neutral', default => 'primary' }">
-                            {{ isset($job->result['draft_version_id']) ? 'Draf v'.$job->result['draft_version_no'] : $job->status->label() }}
+                        @php
+                            $jobBadgeVariant = match ($job->status) {
+                                OptimizationJobStatus::Finished => isset($job->result['draft_version_id'])
+                                    ? 'success'
+                                    : (! empty($job->result['no_changes']) ? 'primary' : 'danger'),
+                                OptimizationJobStatus::Failed => 'danger',
+                                OptimizationJobStatus::Cancelled => 'neutral',
+                                default => 'primary',
+                            };
+                            $jobBadgeLabel = isset($job->result['draft_version_id'])
+                                ? 'Draf v'.$job->result['draft_version_no']
+                                : ($job->status === OptimizationJobStatus::Finished && ! empty($job->result['no_changes'])
+                                    ? 'Sudah optimal'
+                                    : $job->status->label());
+                        @endphp
+                        <x-status-badge :variant="$jobBadgeVariant">
+                            {{ $jobBadgeLabel }}
                         </x-status-badge>
                     </a>
                 @empty

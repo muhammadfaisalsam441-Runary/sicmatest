@@ -27,8 +27,23 @@
                         <span class="font-semibold">J-{{ $job->created_at->format('Ymd') }}-{{ str_pad((string) $job->id, 2, '0', STR_PAD_LEFT) }} • {{ $job->status->label() }}{{ $job->solver_status ? ' • '.$job->solver_status->label() : '' }}</span>
                         <span class="text-muted">{{ SchedulerService::SCOPES[$job->scope['type'] ?? 'semester'] ?? '' }} • {{ $job->time_limit_seconds }} detik • {{ $job->creator?->name }} • {{ Wita::stamp($job->created_at) }}</span>
                     </div>
-                    <x-status-badge :variant="match ($job->status) { OptimizationJobStatus::Finished => isset($job->result['draft_version_id']) ? 'success' : 'danger', OptimizationJobStatus::Failed => 'danger', OptimizationJobStatus::Cancelled => 'neutral', default => 'primary' }">
-                        {{ isset($job->result['draft_version_id']) ? 'Draf v'.$job->result['draft_version_no'] : $job->status->label() }}
+                    @php
+                        $jobBadgeVariant = match ($job->status) {
+                            OptimizationJobStatus::Finished => isset($job->result['draft_version_id'])
+                                ? 'success'
+                                : (! empty($job->result['no_changes']) ? 'primary' : 'danger'),
+                            OptimizationJobStatus::Failed => 'danger',
+                            OptimizationJobStatus::Cancelled => 'neutral',
+                            default => 'primary',
+                        };
+                        $jobBadgeLabel = isset($job->result['draft_version_id'])
+                            ? 'Draf v'.$job->result['draft_version_no']
+                            : ($job->status === OptimizationJobStatus::Finished && ! empty($job->result['no_changes'])
+                                ? 'Sudah optimal'
+                                : $job->status->label());
+                    @endphp
+                    <x-status-badge :variant="$jobBadgeVariant">
+                        {{ $jobBadgeLabel }}
                     </x-status-badge>
                 </a>
             @empty

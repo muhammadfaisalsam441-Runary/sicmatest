@@ -128,15 +128,24 @@ class ScheduleImportRowParser
             $mode = SessionMode::Unscheduled;
             $issues[] = ['level' => 'warning', 'message' => ($time === '' ? 'Jam kosong' : 'Hubungi Dosen').' • tanpa waktu/ruang. Disimpan sebagai sesi belum terjadwal.'];
         } elseif (preg_match('/(\d{1,2})[.:](\d{2})\s*[-–—]\s*(\d{1,2})[.:](\d{2})/u', $time, $match) === 1) {
-            $start = (int) $match[1] * 60 + (int) $match[2];
-            $end = (int) $match[3] * 60 + (int) $match[4];
+            $startHour = (int) $match[1];
+            $startMin = (int) $match[2];
+            $endHour = (int) $match[3];
+            $endMin = (int) $match[4];
 
-            if ($end <= $start) {
-                $issues[] = ['level' => 'error', 'message' => "Jam selesai harus setelah jam mulai ({$time})."];
-            }
+            if ($startHour > 23 || $startMin > 59 || $endHour > 23 || $endMin > 59) {
+                $issues[] = ['level' => 'error', 'message' => "Format jam \"{$time}\" di luar rentang valid (00.00–23.59)."];
+            } else {
+                $start = $startHour * 60 + $startMin;
+                $end = $endHour * 60 + $endMin;
 
-            foreach ($this->slotMismatches($start, $end, $lookups['slots']) as $message) {
-                $issues[] = ['level' => 'warning', 'message' => $message];
+                if ($end <= $start) {
+                    $issues[] = ['level' => 'error', 'message' => "Jam selesai harus setelah jam mulai ({$time})."];
+                }
+
+                foreach ($this->slotMismatches($start, $end, $lookups['slots']) as $message) {
+                    $issues[] = ['level' => 'warning', 'message' => $message];
+                }
             }
         } else {
             $issues[] = ['level' => 'error', 'message' => "Format jam \"{$time}\" tidak terbaca. Gunakan 07.30-10.00."];

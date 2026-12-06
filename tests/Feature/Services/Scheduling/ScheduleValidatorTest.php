@@ -316,3 +316,51 @@ test('validator menyarankan penggabungan untuk sesi paralel beda ruang (JOINT_CA
         ->and($repeatSuggestion->severity)->toBe(IssueSeverity::Warning)
         ->and($repeatSuggestion->session_ids)->toBe([$sRepeat->id, $sA->id]);
 });
+
+test('validator tidak crash 500 saat ruang sesi di-soft-delete atau nonaktif dan melaporkan ROOM_UNAVAILABLE', function () {
+    $deletedRoom = Room::factory()->create(['name' => 'AE 999', 'capacity' => 40]);
+    $classA = ClassGroup::factory()->create(['student_count' => 30]);
+    $classB = ClassGroup::factory()->create(['student_count' => 30]);
+
+    // Dua sesi pada ruang yang sama + reservasi aktif pada ruang yang sama, lalu ruang di-soft-delete.
+    draftSession($this->draft, ['room_id' => $deletedRoom->id, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 600], [$classA]);
+    draftSession($this->draft, ['room_id' => $deletedRoom->id, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 600], [$classB]);
+    $reservation = Reservation::factory()->for($deletedRoom)->create(['start_at' => '2026-11-09 08:00', 'end_at' => '2026-11-09 09:00']);
+    RoomBlock::factory()->for($deletedRoom)->create(['start_at' => '2026-11-09 08:00', 'end_at' => '2026-11-09 09:00', 'source_id' => $reservation->id]);
+
+    $deletedRoom->delete();
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft->fresh());
+
+    expect($issues->where('code', 'ROOM_UNAVAILABLE'))->toHaveCount(2)
+        ->and($issues->where('code', 'ROOM_CONFLICT'))->toHaveCount(1)
+        ->and($issues->where('code', 'RESERVATION_CONFLICT'))->toHaveCount(2);
+});
+
+test('lecturerLoad menghitung semua sesi tanpa penawaran dan menyelaraskan beban sesi gabungan multi-kelas', function () {
+    $lecturer = Lecturer::factory()->create();
+    LecturerLoadTarget::create(['lecturer_id' => $lecturer->id, 'period_id' => $this->period->id, 'max_sks' => 4]);
+
+    // 3 sesi tanpa course_offering_id harus dilaporkan sebagai 3 penawaran (bukan 1).
+    draftSession($this->draft, ['course_offering_id' => null, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 550], [], [$lecturer]);
+    draftSession($this->draft, ['course_offering_id' => null, 'day_of_week' => 2, 'start_minute' => 450, 'end_minute' => 550], [], [$lecturer]);
+    draftSession($this->draft, ['course_offering_id' => null, 'day_of_week' => 3, 'start_minute' => 450, 'end_minute' => 550], [], [$lecturer]);
+
+    $issues = app(ScheduleValidator::class)->validate($this->draft->fresh());
+    $unconfirmed = $issues->firstWhere('code', 'LOAD_UNCONFIRMED');
+
+    expect($unconfirmed)->not->toBeNull()
+        ->and($unconfirmed->message)->toContain('3 penawaran');
+
+    // Sesi gabungan 2 kelas yang masing-masing punya CourseOffering 3 SKS -> total 6 SKS > max 4 SKS.
+    $draftJoint = ScheduleVersion::factory()->for($this->period)->create(['status' => ScheduleVersionStatus::Draft, 'effective_from' => '2026-11-09']);
+    $classA = ClassGroup::factory()->create(['name' => 'PTIK A 2025']);
+    $classB = ClassGroup::factory()->create(['name' => 'PTIK B 2025']);
+    $offeringA = CourseOffering::factory()->for($this->period)->for($classA, 'classGroup')->create();
+    $offeringA->course->update(['sks' => 3]);
+    CourseOffering::factory()->for($this->period)->for($offeringA->course)->for($classB, 'classGroup')->create();
+
+    draftSession($draftJoint, ['course_offering_id' => $offeringA->id, 'day_of_week' => 1, 'start_minute' => 450, 'end_minute' => 600], [$classA, $classB], [$lecturer]);
+
+    expect(issueCodes($draftJoint->fresh()))->toBe(['LOAD_EXCEEDED']);
+});

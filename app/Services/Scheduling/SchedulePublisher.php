@@ -129,21 +129,32 @@ class SchedulePublisher
     }
 
     /**
-     * Versi resmi sebelumnya berakhir sehari sebelum versi baru berlaku; blok ruangnya sejak tanggal itu dinonaktifkan.
+     * Versi resmi dan versi tergantikan yang rentangnya masih melewati tanggal berlaku baru dipotong sehari sebelumnya;
+     * blok ruang jadwalnya sejak tanggal berlaku baru dinonaktifkan.
      */
     private function supersedePrevious(ScheduleVersion $draft, CarbonImmutable $effectiveFrom): void
     {
         $previous = ScheduleVersion::query()
             ->whereBelongsTo($draft->period)
-            ->official()
+            ->published()
             ->whereKeyNot($draft->id)
+            ->where(function ($query) use ($effectiveFrom): void {
+                $query->where('status', ScheduleVersionStatus::Official)
+                    ->orWhereNull('effective_to')
+                    ->orWhere('effective_to', '>=', $effectiveFrom->toDateString());
+            })
             ->lockForUpdate()
             ->get();
 
+        $cutoffDate = $effectiveFrom->subDay()->toDateString();
+
         foreach ($previous as $version) {
+            $beforeStatus = $version->status->value;
+            $beforeEffectiveTo = $version->effective_to?->toDateString();
+
             $version->forceFill([
                 'status' => ScheduleVersionStatus::Superseded,
-                'effective_to' => $effectiveFrom->subDay()->max($version->effective_from)->toDateString(),
+                'effective_to' => $cutoffDate,
             ])->save();
 
             RoomBlock::query()
@@ -152,7 +163,12 @@ class SchedulePublisher
                 ->where('start_at', '>=', $effectiveFrom)
                 ->update(['is_active' => false]);
 
-            $this->audit->log('schedule.superseded', $version, ['status' => 'official'], ['status' => 'superseded', 'effective_to' => $version->effective_to->toDateString()]);
+            $this->audit->log(
+                'schedule.superseded',
+                $version,
+                ['status' => $beforeStatus, 'effective_to' => $beforeEffectiveTo],
+                ['status' => 'superseded', 'effective_to' => $version->effective_to->toDateString()],
+            );
         }
     }
 

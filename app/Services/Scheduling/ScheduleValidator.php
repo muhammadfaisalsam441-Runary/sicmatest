@@ -8,6 +8,7 @@ use App\Enums\RoomBlockSource;
 use App\Enums\SessionMode;
 use App\Enums\SessionPhase;
 use App\Models\Academic\ClassGroup;
+use App\Models\Academic\CourseOffering;
 use App\Models\Academic\Period;
 use App\Models\Lecturer\Lecturer;
 use App\Models\Lecturer\LecturerAvailability;
@@ -113,6 +114,61 @@ class ScheduleValidator
     }
 
     /**
+     * Evaluasi status pemeriksaan beberapa versi sekaligus dalam dua query (tanpa N+1).
+     *
+     * @param  Collection<int, ScheduleVersion>  $versions
+     * @return array<int, array{checked_at: mixed, current: bool, ready: bool, errors: int, warnings: int, label: string}>
+     */
+    public function reviewStatusMany(Collection $versions): array
+    {
+        if ($versions->isEmpty()) {
+            return [];
+        }
+
+        $ids = $versions->modelKeys();
+        $morphClass = $versions->first()->getMorphClass();
+
+        $latestChecks = AuditLog::query()
+            ->where('auditable_type', $morphClass)
+            ->whereIn('auditable_id', $ids)
+            ->where('action', 'schedule.checked')
+            ->latest('id')
+            ->get()
+            ->unique('auditable_id')
+            ->keyBy('auditable_id');
+
+        $issueCounts = ScheduleIssue::query()
+            ->whereIn('schedule_version_id', $ids)
+            ->whereNull('resolved_at')
+            ->selectRaw('schedule_version_id, severity, count(*) as total')
+            ->groupBy('schedule_version_id', 'severity')
+            ->get()
+            ->groupBy('schedule_version_id');
+
+        $statuses = [];
+
+        foreach ($versions as $version) {
+            $check = $latestChecks->get($version->id);
+            $current = $check !== null && (int) ($check->after['lock_version'] ?? -1) === (int) $version->lock_version;
+            $versionCounts = $issueCounts->get($version->id, collect());
+            $errors = (int) ($versionCounts->first(fn (ScheduleIssue $row): bool => $row->severity === IssueSeverity::Error)?->total ?? 0);
+            $warnings = (int) ($versionCounts->first(fn (ScheduleIssue $row): bool => $row->severity === IssueSeverity::Warning)?->total ?? 0);
+
+            $statuses[$version->id] = [
+                'checked_at' => $check?->created_at,
+                'current' => $current,
+                'ready' => $current && $errors === 0,
+                'errors' => $errors,
+                'warnings' => $warnings,
+                'label' => ! $current ? ($check ? 'Perlu diperiksa ulang' : 'Belum diperiksa')
+                    : ($errors > 0 ? 'Perlu diperbaiki' : ($warnings > 0 ? 'Siap dengan peringatan' : 'Siap ditetapkan')),
+            ];
+        }
+
+        return $statuses;
+    }
+
+    /**
      * @return Collection<int, array<string, mixed>>
      */
     private function sourceConsistency(ScheduleVersion $version): Collection
@@ -170,6 +226,14 @@ class ScheduleValidator
                 return [$this->finding('SESSION_WITHOUT_ROOM', IssueSeverity::Error, [$session->id], "{$label} luring belum punya ruang.")];
             }
 
+            if ($session->mode === SessionMode::Offline && ($session->room === null || ! $session->room->is_active)) {
+                $roomReason = $session->room !== null
+                    ? "ruang {$session->room->name} tidak aktif"
+                    : 'ruang yang dipilih sudah dihapus';
+
+                return [$this->finding('ROOM_UNAVAILABLE', IssueSeverity::Error, [$session->id], "{$label}: {$roomReason}. Pilih ruang aktif lain di draf.")];
+            }
+
             return [];
         });
     }
@@ -205,7 +269,8 @@ class ScheduleValidator
                     $when = Wita::dayName((int) $day).' '.$this->clock(max($a->start_minute, $b->start_minute)).'–'.$this->clock(min($a->end_minute, $b->end_minute)).' WITA';
 
                     if ($a->blocksRoom() && $b->blocksRoom() && $a->room_id === $b->room_id) {
-                        $findings->push($this->finding('ROOM_CONFLICT', IssueSeverity::Error, [$a->id, $b->id], "{$a->room->name} dipakai dua sesi pada {$when}: {$this->label($a)} dan {$this->label($b)}."));
+                        $roomName = $a->room?->name ?? "Ruang #{$a->room_id}";
+                        $findings->push($this->finding('ROOM_CONFLICT', IssueSeverity::Error, [$a->id, $b->id], "{$roomName} dipakai dua sesi pada {$when}: {$this->label($a)} dan {$this->label($b)}."));
                     }
 
                     $sharedLecturers = $a->lecturers->pluck('id')->intersect($b->lecturers->pluck('id'));
@@ -306,7 +371,7 @@ class ScheduleValidator
         return $sessions
             ->filter(fn (ScheduleSession $session): bool => $session->blocksRoom())
             ->flatMap(function (ScheduleSession $session) use ($severity, $repeatCourseCounts): array {
-                if ($session->room->capacity === null || $session->participants->contains(fn (ClassGroup $participant): bool => $participant->student_count === null)) {
+                if ($session->room === null || $session->room->capacity === null || $session->participants->contains(fn (ClassGroup $participant): bool => $participant->student_count === null)) {
                     return [];
                 }
 
@@ -358,7 +423,22 @@ class ScheduleValidator
     {
         $lecturers = $version->sessions->flatMap->lecturers->unique('id');
 
-        return $lecturers->flatMap(function (Lecturer $lecturer) use ($version): array {
+        $jointCourseIds = $version->sessions
+            ->filter(fn (ScheduleSession $session): bool => $session->courseOffering?->course_id !== null && $session->participants->count() > 1)
+            ->map(fn (ScheduleSession $session): int => (int) $session->courseOffering->course_id)
+            ->unique()
+            ->values();
+
+        $offeringsByCourseAndClass = $jointCourseIds->isEmpty()
+            ? collect()
+            : CourseOffering::query()
+                ->where('period_id', $version->period_id)
+                ->whereIn('course_id', $jointCourseIds)
+                ->with('course')
+                ->get()
+                ->keyBy(fn (CourseOffering $offering): string => "{$offering->course_id}|{$offering->class_group_id}");
+
+        return $lecturers->flatMap(function (Lecturer $lecturer) use ($version, $offeringsByCourseAndClass): array {
             $max = $lecturer->loadTargets->firstWhere('period_id', $version->period_id)?->max_sks;
 
             if ($max === null) {
@@ -368,14 +448,38 @@ class ScheduleValidator
             $sessions = $version->sessions->filter(fn (ScheduleSession $session): bool => $session->lecturers->contains('id', $lecturer->id));
             $load = 0.0;
             $pending = 0;
-            foreach ($sessions->unique('course_offering_id') as $session) {
-                $credit = $this->teachingLoads->semesterSks($session->courseOffering);
+
+            /** @var array<int, CourseOffering> $countedOfferings */
+            $countedOfferings = [];
+
+            foreach ($sessions as $session) {
+                if ($session->course_offering_id === null || $session->courseOffering === null) {
+                    $pending++;
+
+                    continue;
+                }
+
+                $countedOfferings[$session->courseOffering->id] = $session->courseOffering;
+
+                if ($session->participants->count() > 1 && $session->courseOffering->course_id !== null) {
+                    foreach ($session->participants as $participant) {
+                        $participantOffering = $offeringsByCourseAndClass->get("{$session->courseOffering->course_id}|{$participant->id}");
+                        if ($participantOffering !== null) {
+                            $countedOfferings[$participantOffering->id] = $participantOffering;
+                        }
+                    }
+                }
+            }
+
+            foreach ($countedOfferings as $offering) {
+                $credit = $this->teachingLoads->semesterSks($offering);
                 if ($credit === null) {
                     $pending++;
                 } else {
                     $load += $credit;
                 }
             }
+
             $issues = [];
             if ($load > (float) $max) {
                 $issues[] = $this->finding('LOAD_EXCEEDED', IssueSeverity::Error, $sessions->pluck('id')->values()->all(), "{$lecturer->name} mendapat {$load} SKS, melebihi batas maksimum {$max} SKS.");
@@ -421,12 +525,17 @@ class ScheduleValidator
 
                 return $reservationBlocks->get($occurrence['room_id'], collect())
                     ->filter(fn (RoomBlock $block): bool => $block->start_at->lessThan($end) && $block->end_at->greaterThan($start))
-                    ->map(fn (RoomBlock $block): array => $this->finding(
-                        $block->source_type === RoomBlockSource::Closure ? 'ROOM_CLOSED' : 'RESERVATION_CONFLICT',
-                        IssueSeverity::Error,
-                        [$occurrence['source_id']],
-                        $this->label($sessions[$occurrence['source_id']]).' bentrok dengan '.($block->source_type === RoomBlockSource::Closure ? 'penutupan ruang' : 'reservasi').' di '.$sessions[$occurrence['source_id']]->room->name.' pada '.Wita::date($block->start_at).' '.Wita::range($block->start_at, $block->end_at).'.',
-                    ))
+                    ->map(function (RoomBlock $block) use ($occurrence, $sessions): array {
+                        $session = $sessions[$occurrence['source_id']];
+                        $roomName = $session->room?->name ?? "Ruang #{$occurrence['room_id']}";
+
+                        return $this->finding(
+                            $block->source_type === RoomBlockSource::Closure ? 'ROOM_CLOSED' : 'RESERVATION_CONFLICT',
+                            IssueSeverity::Error,
+                            [$occurrence['source_id']],
+                            $this->label($session).' bentrok dengan '.($block->source_type === RoomBlockSource::Closure ? 'penutupan ruang' : 'reservasi').' di '.$roomName.' pada '.Wita::date($block->start_at).' '.Wita::range($block->start_at, $block->end_at).'.',
+                        );
+                    })
                     ->all();
             })
             ->values();

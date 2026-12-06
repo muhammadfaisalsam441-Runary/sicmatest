@@ -38,6 +38,15 @@
             $isActiveVersion = $active && $official && $official->id === $active->id;
             $isUpcomingPreview = $official && ! $isActiveVersion && $official->effective_from?->isFuture();
             $isHistoricalPreview = $official && ! $isActiveVersion && ! $isUpcomingPreview;
+            $exportFilterQuery = array_filter([
+                'hari' => $day,
+                'prodi' => $prodi !== '' ? $prodi : null,
+                'angkatan' => $cohortYear,
+                'kelas' => $classGroupId,
+                'dosen' => $lecturerId,
+                'ruang' => $roomId,
+                'q' => $keyword !== '' ? $keyword : null,
+            ], fn ($value): bool => $value !== null && $value !== '');
         @endphp
         @if ($isUpcomingPreview)
             <x-alert variant="info" :title="'Pratinjau versi mendatang v'.$official->version_no">
@@ -72,7 +81,11 @@
                     @endif
                     <span class="text-sm font-bold text-ink">{{ $period?->name ?? 'Semester aktif' }}</span>
                     <span>•</span>
-                    <span>Berlaku: <strong class="text-ink">{{ Wita::longDate($official->effective_from) }}</strong>@if ($official->effective_to) s.d. <strong class="text-ink">{{ Wita::longDate($official->effective_to) }}</strong>@endif</span>
+                    @if ($official->effective_to && $official->effective_to->lessThan($official->effective_from))
+                        <span>Digantikan sebelum berlaku ({{ Wita::longDate($official->effective_from) }})</span>
+                    @else
+                        <span>Berlaku: <strong class="text-ink">{{ Wita::longDate($official->effective_from) }}</strong>@if ($official->effective_to) s.d. <strong class="text-ink">{{ Wita::longDate($official->effective_to) }}</strong>@endif</span>
+                    @endif
                     <span>•</span>
                     <span class="rounded bg-page px-1.5 py-0.5 font-medium text-ink border border-border">{{ number_format($blockCount) }} blok ruang aktif</span>
                     @if ($official->publisher)
@@ -110,8 +123,8 @@
                     </form>
                 @endif
                 @if ($official)
-                    <x-button variant="secondary" size="sm" icon="download" :href="route('admin.drafts.excel', [$official, ...request()->only(['hari', 'prodi', 'angkatan', 'kelas', 'dosen', 'ruang', 'q'])])" data-native>Excel</x-button>
-                    <x-button variant="secondary" size="sm" icon="download" :href="route('admin.drafts.pdf', [$official, ...request()->only(['hari', 'prodi', 'angkatan', 'kelas', 'dosen', 'ruang', 'q'])])" data-native>PDF</x-button>
+                    <x-button variant="secondary" size="sm" icon="download" :href="route('admin.drafts.excel', [$official, ...$exportFilterQuery])" data-native>Excel</x-button>
+                    <x-button variant="secondary" size="sm" icon="download" :href="route('admin.drafts.pdf', [$official, ...$exportFilterQuery])" data-native>PDF</x-button>
                 @endif
             </div>
         </x-card>
@@ -467,7 +480,11 @@
                                     </td>
                                     <td class="px-3 py-2.5 whitespace-nowrap align-middle text-muted tabular-nums">
                                         @if ($isPublishedGroup)
-                                            Berlaku {{ Wita::date($version->effective_from) }}{{ $version->effective_to ? ' – '.Wita::date($version->effective_to) : '' }}
+                                            @if ($version->effective_to && $version->effective_to->lessThan($version->effective_from))
+                                                Digantikan sebelum berlaku ({{ Wita::date($version->effective_from) }})
+                                            @else
+                                                Berlaku {{ Wita::date($version->effective_from) }}{{ $version->effective_to ? ' – '.Wita::date($version->effective_to) : '' }}
+                                            @endif
                                         @elseif ($isDraftGroup)
                                             Diperbarui {{ Wita::date($version->updated_at ?? $version->created_at) }}
                                         @else

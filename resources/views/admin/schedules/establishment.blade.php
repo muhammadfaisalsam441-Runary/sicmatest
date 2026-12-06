@@ -21,8 +21,10 @@
             <x-button variant="soft" icon="pencil" :href="route('admin.drafts.show', $candidate)">Edit Sesi Draf</x-button>
         </div>
         @if ($reviewStatus['ready'] && auth()->user()->can('publish-schedule'))
-            <form method="POST" action="{{ route('admin.drafts.publish', $candidate) }}" x-data="{ confirming: false }"
-                  @submit.prevent="if (confirming) { $el.submit() } else { confirming = true }" class="flex max-w-xl flex-col gap-4">
+            <form method="POST" action="{{ route('admin.drafts.publish', $candidate) }}" x-data="{ confirming: false, submitting: false }"
+                  x-on:submit.prevent="if (submitting) { return; } if (confirming) { submitting = true; $el.submit(); } else { confirming = true; }"
+                  x-on:sicma:form-error.window="submitting = false"
+                  class="flex max-w-xl flex-col gap-4">
                 @csrf
                 <input type="hidden" name="lock_version" value="{{ $candidate->lock_version }}">
                 @error('lock_version')
@@ -30,9 +32,9 @@
                 @enderror
                 <x-field label="Berlaku mulai" name="effective_from">
                     <x-input type="date" name="effective_from" :value="max(now()->toDateString(), $candidate->effective_from?->toDateString() ?? now()->toDateString())"
-                             :min="max(now()->toDateString(), $candidate->period?->start_date?->toDateString() ?? now()->toDateString())" :max="$candidate->period?->end_date?->toDateString()" x-bind:readonly="confirming" required />
+                             :min="max(now()->toDateString(), $candidate->period?->start_date?->toDateString() ?? now()->toDateString())" :max="$candidate->period?->end_date?->toDateString()" x-bind:readonly="confirming || submitting" required />
                 </x-field>
-                <x-field label="Catatan revisi (opsional)" name="note"><x-input name="note" maxlength="255" x-bind:readonly="confirming" placeholder="Catatan penetapan jadwal" /></x-field>
+                <x-field label="Catatan revisi (opsional)" name="note"><x-input name="note" maxlength="255" x-bind:readonly="confirming || submitting" placeholder="Catatan penetapan jadwal" /></x-field>
                 @if ($reviewStatus['warnings'] > 0)
                     <x-alert title="Peringatan perlu ditinjau">{{ $reviewStatus['warnings'] }} peringatan tersimpan. Tinjau rinciannya pada Pemeriksaan Jadwal sebelum melanjutkan.</x-alert>
                 @endif
@@ -40,8 +42,8 @@
                     Tetapkan draf v{{ $candidate->version_no }} sebagai jadwal resmi sesuai tanggal berlaku di atas? Versi sebelumnya tetap tersimpan dalam riwayat.
                 </div>
                 <div class="flex flex-wrap gap-3">
-                    <x-button variant="secondary" type="button" x-show="confirming" @click="confirming = false">Kembali</x-button>
-                    <x-button type="submit"><span x-text="confirming ? 'Tetapkan sebagai Jadwal Resmi' : 'Tinjau Penetapan'">Tinjau Penetapan</span></x-button>
+                    <x-button variant="secondary" type="button" x-show="confirming" x-bind:disabled="submitting" x-on:click="confirming = false">Kembali</x-button>
+                    <x-button type="submit" x-bind:disabled="submitting"><span x-text="submitting ? 'Menetapkan jadwal...' : (confirming ? 'Tetapkan sebagai Jadwal Resmi' : 'Tinjau Penetapan')">Tinjau Penetapan</span></x-button>
                 </div>
             </form>
         @elseif ($reviewStatus['ready'])

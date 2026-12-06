@@ -79,13 +79,13 @@ class ScheduleImportService
             ->first();
 
         if ($existing !== null) {
-            if ($existing->status === ImportStatus::Checked && $existing->rows()->where('status', ImportRowStatus::Error)->exists()) {
+            if ($existing->status === ImportStatus::Checked) {
                 try {
                     $rows = $this->readRows($file->getRealPath(), strtolower($file->getClientOriginalExtension()));
                     $existing->rows()->delete();
                     $this->check($existing, $period, $rows);
 
-                    return $existing->fresh();
+                    return $existing->refresh();
                 } catch (DomainException $exception) {
                     throw $exception;
                 } catch (Throwable $exception) {
@@ -109,6 +109,7 @@ class ScheduleImportService
 
         try {
             $rows = $this->readRows($file->getRealPath(), strtolower($file->getClientOriginalExtension()));
+            $this->check($import, $period, $rows);
         } catch (DomainException $exception) {
             $import->update(['status' => ImportStatus::Failed, 'summary' => ['error' => $exception->getMessage()]]);
 
@@ -120,9 +121,7 @@ class ScheduleImportService
             return $import;
         }
 
-        $this->check($import, $period, $rows);
-
-        return $import->fresh();
+        return $import->refresh();
     }
 
     /**
@@ -224,7 +223,15 @@ class ScheduleImportService
             foreach ($rows as $row) {
                 [$parsed, $issues] = $this->rowParser->parse($row['raw'], $lookups);
 
-                $key = implode('|', [$parsed['class_group_id'] ?? $row['raw']['class'], $parsed['course_id'] ?? $row['raw']['course_name'], $parsed['day'], $parsed['start_minute'], $parsed['end_minute'], $parsed['room_id'] ?? $row['raw']['room']]);
+                $key = implode('|', [
+                    $parsed['class_group_id'] ?? ($row['raw']['class'] ?? ''),
+                    $parsed['course_id'] ?? ($row['raw']['course_name'] ?? $row['raw']['course_code'] ?? ''),
+                    $parsed['day'],
+                    $parsed['start_minute'],
+                    $parsed['end_minute'],
+                    $parsed['room_id'] ?? ($row['raw']['room'] ?? ''),
+                    $parsed['phase'],
+                ]);
 
                 if (isset($seen[$key])) {
                     $issues = [['level' => 'info', 'message' => 'Baris ganda dari baris '.$seen[$key].'; dilewati.']];

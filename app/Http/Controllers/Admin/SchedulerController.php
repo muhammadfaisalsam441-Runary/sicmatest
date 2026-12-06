@@ -54,18 +54,21 @@ class SchedulerController extends Controller
                 ->get()
             : collect();
 
+        $reviewStatuses = $validator->reviewStatusMany($versions);
+
         return view('admin.scheduler.create', [
             'period' => $period,
             'base' => $period ? $scheduler->baseVersion($period) : null,
             'official' => $official,
             'versions' => $versions,
             'draftMetrics' => $metrics->summarizeMany($versions, $official),
+            'reviewStatuses' => $reviewStatuses,
             'activeTab' => $activeTab,
             'archivedCount' => $archivedCount,
             'archivedVersions' => $archivedVersions,
             'activeDraft' => $activeDraft,
             'activeDraftId' => $activeDraft?->id,
-            'activeReviewStatus' => $activeDraft ? $validator->reviewStatus($activeDraft) : null,
+            'activeReviewStatus' => $activeDraft ? ($reviewStatuses[$activeDraft->id] ?? $validator->reviewStatus($activeDraft)) : null,
             'classGroups' => ClassGroup::query()->where('is_active', true)->orderBy('study_program')->orderByDesc('cohort_year')->orderBy('name')->get(['id', 'name', 'study_program', 'cohort_year']),
             'readiness' => session('readiness'),
             'lastJob' => OptimizationJob::query()->latest()->first(),

@@ -46,8 +46,8 @@ class ImportController extends Controller
 
         $rows = $import->rows()
             ->when($filter === 'perlu-verifikasi', fn ($query) => $query->whereIn('status', [ImportRowStatus::Warning, ImportRowStatus::Error]))
-            ->when($filter === 'online', fn ($query) => $query->where('parsed->mode', 'online'))
-            ->when($filter === 'tanpa-waktu', fn ($query) => $query->where('parsed->mode', 'unscheduled'))
+            ->when($filter === 'online', fn ($query) => $query->whereIn('status', [ImportRowStatus::Ok, ImportRowStatus::Warning])->where('parsed->mode', 'online'))
+            ->when($filter === 'tanpa-waktu', fn ($query) => $query->whereIn('status', [ImportRowStatus::Ok, ImportRowStatus::Warning])->where('parsed->mode', 'unscheduled'))
             ->orderBy('row_no')
             ->paginate(25)
             ->withQueryString();

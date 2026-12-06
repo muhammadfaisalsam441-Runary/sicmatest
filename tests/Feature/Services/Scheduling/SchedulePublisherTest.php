@@ -267,3 +267,45 @@ test('menetapkan satu draf otomatis mengarsipkan draf dan versi siap lain di sem
         ])
         ->and($archivedLogs[$readyDraft->id]->before)->toBe(['status' => ScheduleVersionStatus::Ready->value]);
 });
+
+test('penetapan berlaku lebih awal membersihkan room_blocks hantu versi Superseded dan menangani penetapan hari sama', function () {
+    $publisher = app(SchedulePublisher::class);
+    $draftService = app(ScheduleDraftService::class);
+    $availability = app(AvailabilityService::class);
+
+    // v3 ditetapkan berlaku mendatang 2026-11-23 sehingga v2 (official awal) menjadi Superseded (2026-09-01 s.d. 2026-11-22).
+    $this->draft->sessions()->first()->update(['room_id' => $this->other->id]);
+    $v3 = $publisher->publish($this->draft, $this->publisher, CarbonImmutable::parse('2026-11-23'), $this->draft->lock_version);
+
+    expect($this->official->fresh()->status)->toBe(ScheduleVersionStatus::Superseded)
+        ->and($this->official->fresh()->effective_to->toDateString())->toBe('2026-11-22');
+
+    // Sekarang tetapkan revisi v4 berlaku LEBIH AWAL (2026-11-09) dengan ruang pindah ke $this->other.
+    $v4Draft = $draftService->create($this->period->fresh(), ScheduleSource::Manual, $v3);
+    $v4 = $publisher->publish($v4Draft, $this->publisher, CarbonImmutable::parse('2026-11-09'), $v4Draft->lock_version);
+
+    // v2 (yang sudah Superseded) harus dipotong ke 2026-11-08 dan blok ruangnya >= 2026-11-09 dinonaktifkan.
+    expect($this->official->fresh()->effective_to->toDateString())->toBe('2026-11-08')
+        ->and($v3->fresh()->status)->toBe(ScheduleVersionStatus::Superseded)
+        ->and($v3->fresh()->effective_to->toDateString())->toBe('2026-11-08')
+        ->and(RoomBlock::query()
+            ->whereBelongsTo($this->official, 'scheduleVersion')
+            ->where('source_type', RoomBlockSource::Schedule)
+            ->where('start_at', '>=', '2026-11-09 00:00:00')
+            ->where('is_active', true)
+            ->exists())->toBeFalse()
+        // Pada Rabu 11 Nov dan 18 Nov, ruang lama ($this->room) harus tersedia (tidak terblokir blok hantu v2).
+        ->and($availability->forRoom($this->room, CarbonImmutable::parse('2026-11-11 10:30'))->isAvailable())->toBeTrue()
+        ->and($availability->forRoom($this->room, CarbonImmutable::parse('2026-11-18 10:30'))->isAvailable())->toBeTrue()
+        ->and($availability->forRoom($this->other, CarbonImmutable::parse('2026-11-11 10:30'))->isAvailable())->toBeFalse();
+
+    // Penetapan ulang pada hari yang sama (2026-11-09): v4 tergantikan sebelum berlaku (effective_to = 2026-11-08) & bloknya nonaktif.
+    $v5Draft = $draftService->create($this->period->fresh(), ScheduleSource::Manual, $v4);
+    $v5Draft->sessions()->first()->update(['room_id' => $this->room->id]);
+    $publisher->publish($v5Draft, $this->publisher, CarbonImmutable::parse('2026-11-09'), $v5Draft->lock_version);
+
+    expect($v4->fresh()->status)->toBe(ScheduleVersionStatus::Superseded)
+        ->and($v4->fresh()->effective_to->toDateString())->toBe('2026-11-08')
+        ->and($availability->forRoom($this->other, CarbonImmutable::parse('2026-11-11 10:30'))->isAvailable())->toBeTrue()
+        ->and($availability->forRoom($this->room, CarbonImmutable::parse('2026-11-11 10:30'))->isAvailable())->toBeFalse();
+});

@@ -3,12 +3,14 @@
 namespace App\Services\Room;
 
 use App\Enums\ReservationStatus;
+use App\Enums\RoomBlockSource;
 use App\Enums\RoomType;
 use App\Enums\ScheduleVersionStatus;
 use App\Exceptions\DomainException;
 use App\Models\Room\Building;
 use App\Models\Room\Facility;
 use App\Models\Room\Room;
+use App\Models\Room\RoomBlock;
 use App\Models\Scheduling\ScheduleSession;
 use App\Services\Account\AuditLogger;
 use App\Support\AvailabilityCache;
@@ -135,11 +137,7 @@ class RoomService
                 $code = $room->code;
                 if ($name !== $room->name) {
                     $baseCode = Str::limit(Str::upper(Str::slug($name)), 40, '');
-                    $code = $baseCode !== '' ? $baseCode : $room->code;
-                    if (Room::withTrashed()->where('code', $code)->where('id', '!=', $room->id)->exists()) {
-                        $suffix = '-'.$room->id;
-                        $code = Str::limit($code, 40 - strlen($suffix), '').$suffix;
-                    }
+                    $code = $baseCode !== '' ? $this->uniqueCodeForRoom($baseCode, $room->id) : $room->code;
                 }
 
                 $room->forceFill([
@@ -206,10 +204,59 @@ class RoomService
 
         DB::transaction(function () use ($room, $reason): void {
             $this->audit->log('room.deleted', $room, $room->only(['name', 'code', 'capacity', 'building_id']), null, $reason);
-            $room->forceFill(['is_active' => false])->save();
+
+            RoomBlock::query()
+                ->where('room_id', $room->id)
+                ->where('source_type', RoomBlockSource::Closure)
+                ->where('is_active', true)
+                ->update(['is_active' => false]);
+
+            $room->closures()->delete();
+
+            $room->forceFill([
+                'is_active' => false,
+                'code' => $this->uniqueDeletedCode($room),
+            ])->save();
             $room->delete();
             AvailabilityCache::bust();
         });
+    }
+
+    private function uniqueCodeForRoom(string $baseCode, int $roomId): string
+    {
+        $candidate = Str::limit($baseCode, 40, '');
+
+        if (! Room::withTrashed()->where('code', $candidate)->where('id', '!=', $roomId)->exists()) {
+            return $candidate;
+        }
+
+        $suffix = '-'.$roomId;
+        $candidate = Str::limit($baseCode, 40 - strlen($suffix), '').$suffix;
+
+        $counter = 2;
+        while (Room::withTrashed()->where('code', $candidate)->where('id', '!=', $roomId)->exists()) {
+            $suffix = '-'.$roomId.'-'.$counter;
+            $candidate = Str::limit($baseCode, 40 - strlen($suffix), '').$suffix;
+            $counter++;
+        }
+
+        return $candidate;
+    }
+
+    private function uniqueDeletedCode(Room $room): string
+    {
+        $base = $room->code;
+        $suffix = '-DEL-'.$room->id;
+        $candidate = Str::limit($base, 40 - strlen($suffix), '').$suffix;
+
+        $counter = 2;
+        while (Room::withTrashed()->where('code', $candidate)->where('id', '!=', $room->id)->exists()) {
+            $suffix = '-DEL-'.$room->id.'-'.$counter;
+            $candidate = Str::limit($base, 40 - strlen($suffix), '').$suffix;
+            $counter++;
+        }
+
+        return $candidate;
     }
 
     private function buildingId(?string $name): ?int
@@ -219,11 +266,8 @@ class RoomService
             return null;
         }
 
-        $code = Str::limit(Str::upper(Str::slug($name)), 20, '');
-
         $building = Building::withTrashed()
-            ->where('name', $name)
-            ->orWhere('code', $code)
+            ->whereRaw('LOWER(name) = ?', [Str::lower($name)])
             ->first();
 
         if ($building !== null) {
@@ -232,6 +276,19 @@ class RoomService
             }
 
             return $building->id;
+        }
+
+        $base = Str::limit(Str::upper(Str::slug($name)), 20, '');
+        if ($base === '') {
+            $base = 'GDG';
+        }
+
+        $code = $base;
+        $counter = 2;
+        while (Building::withTrashed()->where('code', $code)->exists()) {
+            $suffix = '-'.$counter;
+            $code = Str::limit($base, 20 - strlen($suffix), '').$suffix;
+            $counter++;
         }
 
         return Building::create(['name' => $name, 'code' => $code])->id;

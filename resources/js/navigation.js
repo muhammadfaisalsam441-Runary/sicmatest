@@ -275,6 +275,18 @@ export function installPortalNavigation(Alpine, renderIcons) {
         const failed = next.body.dataset.validationErrors === 'true';
         if (options.submitted && !failed) previous.drafts.delete(options.submitted);
 
+        const activeElement = document.activeElement;
+        const activeSearch = activeElement instanceof HTMLInputElement && activeElement.matches('[data-table-search]')
+            ? {
+                id: activeElement.id || null,
+                name: activeElement.name || null,
+                start: activeElement.selectionStart,
+                end: activeElement.selectionEnd,
+                direction: activeElement.selectionDirection || 'none',
+            }
+            : null;
+        let restoredSearchFocus = false;
+
         const applyDomUpdate = () => {
             rendering = true;
             Alpine.mutateDom(() => {
@@ -301,6 +313,22 @@ export function installPortalNavigation(Alpine, renderIcons) {
                 const modal = failed ? options.modal : (!options.submitted ? state.openModal : null);
                 if (modal) window.dispatchEvent(new CustomEvent('open-modal', { detail: modal }));
             }
+            if (activeSearch) {
+                const searchInput = (activeSearch.id ? document.getElementById(activeSearch.id) : null)
+                    || (activeSearch.name ? document.querySelector(`[data-table-search][name="${CSS.escape(activeSearch.name)}"]`) : null)
+                    || document.querySelector('[data-table-search]');
+                if (searchInput instanceof HTMLInputElement && searchInput.matches('[data-table-search]')) {
+                    searchInput.focus({ preventScroll: true });
+                    if (typeof activeSearch.start === 'number' && typeof activeSearch.end === 'number') {
+                        try {
+                            searchInput.setSelectionRange(activeSearch.start, activeSearch.end, activeSearch.direction);
+                        } catch {
+                            // Ignore selection range errors on unsupported input types.
+                        }
+                    }
+                    restoredSearchFocus = true;
+                }
+            }
             rendering = false;
             rememberHistory(point);
             document.dispatchEvent(new CustomEvent('sicma:navigated', {
@@ -309,7 +337,7 @@ export function installPortalNavigation(Alpine, renderIcons) {
         };
 
         const focusViewTarget = () => {
-            if (options.keepScroll || document.querySelector('dialog[open]')) return;
+            if (restoredSearchFocus || options.keepScroll || document.querySelector('dialog[open]')) return;
             const heading = document.querySelector('#main-content h1, #main-content');
             if (!heading) return;
             if (heading.tagName === 'H1' && !heading.hasAttribute('tabindex')) {

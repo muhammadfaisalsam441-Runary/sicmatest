@@ -15,8 +15,10 @@
             </button>
         </div>
 
-        @php($oldForm ??= old('form'))
-        @php($isRoomFormError = $errors->any() && ($oldForm === 'add' || str_starts_with((string) $oldForm, 'edit-')))
+        @php
+            $oldForm ??= old('form');
+            $isRoomFormError = ($errors->any() || session()->has('error')) && ($oldForm === 'add' || str_starts_with((string) $oldForm, 'edit-'));
+        @endphp
         <form method="POST" action="{{ route('admin.rooms.store') }}"
               :action="formRoom.id ? @js(route('admin.rooms.update', '__ROOM_ID__')).replace('__ROOM_ID__', formRoom.id) : @js(route('admin.rooms.store'))"
               class="mt-4 flex flex-col gap-4">
@@ -28,7 +30,7 @@
             <input type="hidden" name="room_id" :value="formRoom.id || ''">
 
             @if ($isRoomFormError)
-                <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+                <x-alert variant="danger">{{ $errors->first() ?: session('error') }}</x-alert>
             @endif
 
             <div>
@@ -45,6 +47,8 @@
                 <select id="room-form-type" name="type" x-model="formRoom.type" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
                     <option value="classroom">Ruang kuliah (Kelas teori / umum)</option>
                     <option value="lab">Laboratorium (Lab komputer / praktikum)</option>
+                    <option value="workshop">Bengkel (Ruang bengkel / praktik)</option>
+                    <option value="other">Lainnya (Ruang serbaguna / khusus)</option>
                 </select>
                 @if ($isRoomFormError) @error('type') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
             </div>

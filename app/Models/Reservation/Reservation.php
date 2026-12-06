@@ -58,7 +58,7 @@ class Reservation extends Model
      */
     public function classGroup(): BelongsTo
     {
-        return $this->belongsTo(ClassGroup::class);
+        return $this->belongsTo(ClassGroup::class)->withTrashed();
     }
 
     /**

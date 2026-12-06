@@ -18,8 +18,8 @@
         <form method="POST" action="{{ route('admin.lecturers.import') }}" enctype="multipart/form-data" class="mt-4 flex flex-col gap-4">
             @csrf
             <input type="hidden" name="form" value="import">
-            @if ($errors->has('file') || ($errors->any() && ($oldForm ?? old('form')) === 'import'))
-                <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+            @if ($errors->has('file') || (($errors->any() || session()->has('error')) && ($oldForm ?? old('form')) === 'import'))
+                <x-alert variant="danger">{{ $errors->first() ?: session('error') }}</x-alert>
             @endif
             <p class="text-xs text-muted">
                 Format kolom file (Excel / CSV): <strong class="text-ink">Nama, NIP, NIDN, Homebase</strong> (PTIK / Teknik Komputer / Luar JTIK), <strong class="text-ink">Pangkat, Gol., Jabatan</strong>. Baris dicocokkan lewat NIP, NIDN, lalu nama; dosen dengan NIP atau NIDN otomatis berstatus terverifikasi.

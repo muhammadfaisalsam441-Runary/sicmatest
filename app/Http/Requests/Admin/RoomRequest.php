@@ -49,7 +49,7 @@ class RoomRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:60'],
-            'code' => ['required', 'string', 'max:40', Rule::unique('rooms', 'code')->ignore($room?->id)],
+            'code' => ['required', 'string', 'max:40', Rule::unique('rooms', 'code')->whereNull('deleted_at')->ignore($room?->id)],
             'type' => ['required', Rule::enum(RoomType::class)],
             'capacity' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'floor' => ['nullable', 'integer', 'min:0', 'max:20'],

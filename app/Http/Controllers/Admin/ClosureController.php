@@ -43,7 +43,7 @@ class ClosureController extends Controller
             return back()
                 ->withInput()
                 ->with('closure_impact', $impact->map(fn ($reservation): array => [
-                    'class' => $reservation->classGroup->name,
+                    'class' => $reservation->classGroup?->name ?? 'Kelas',
                     'time' => Wita::date($reservation->start_at).' '.Wita::range($reservation->start_at, $reservation->end_at),
                     'purpose' => $reservation->purpose,
                 ])->all());

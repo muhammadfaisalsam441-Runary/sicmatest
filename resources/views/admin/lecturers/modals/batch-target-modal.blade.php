@@ -23,8 +23,12 @@
                 <input type="hidden" name="lecturer_ids[]" :value="id">
             </template>
 
-            @if ($errors->any() && $oldForm === 'batch_target')
-                <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+            @if (($errors->any() || session()->has('error')) && $oldForm === 'batch_target')
+                <x-alert variant="danger">{{ $errors->first() ?: session('error') }}</x-alert>
+            @endif
+
+            @if (! $period)
+                <x-alert variant="warning">Belum ada semester aktif. Aktifkan semester terlebih dahulu di Data Akademik sebelum mengatur target SKS.</x-alert>
             @endif
 
             <div class="rounded-lg border border-primary/20 bg-primary-soft/40 p-3 text-xs text-ink">
@@ -33,19 +37,19 @@
 
             <div>
                 <label for="batch-target-sks" class="mb-1 block text-xs font-medium text-muted">Target SKS untuk Seluruh Dosen Terpilih</label>
-                <input id="batch-target-sks" type="number" step="1" min="0" name="target_sks" value="{{ $oldForm === 'batch_target' ? old('target_sks') : '' }}" placeholder="Misal: 12" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                <input id="batch-target-sks" type="number" step="1" min="0" max="60" name="target_sks" value="{{ $oldForm === 'batch_target' ? old('target_sks') : '' }}" @disabled(! $period) placeholder="Misal: 12" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:bg-page disabled:text-muted">
                 @if ($oldForm === 'batch_target') @error('target_sks') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
             </div>
 
             <div>
                 <label for="batch-max-sks" class="mb-1 block text-xs font-medium text-muted">Batas Maksimum SKS</label>
-                <input id="batch-max-sks" type="number" step="1" min="0" name="max_sks" value="{{ $oldForm === 'batch_target' ? old('max_sks') : '' }}" placeholder="Misal: 16" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                <input id="batch-max-sks" type="number" step="1" min="0" max="60" name="max_sks" value="{{ $oldForm === 'batch_target' ? old('max_sks') : '' }}" @disabled(! $period) placeholder="Misal: 16" required class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:bg-page disabled:text-muted">
                 @if ($oldForm === 'batch_target') @error('max_sks') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
             </div>
 
             <div class="mt-2 flex items-center justify-end gap-2 border-t border-border pt-4">
                 <x-button variant="secondary" type="button" @click="batchTargetModalOpen = false">Batal</x-button>
-                <x-button variant="primary" type="submit" icon="check">Terapkan ke Dosen Terpilih</x-button>
+                <x-button variant="primary" type="submit" icon="check" x-bind:disabled="selectedIds.length === 0 || !hasActivePeriod">Terapkan ke Dosen Terpilih</x-button>
             </div>
         </form>
     </div>

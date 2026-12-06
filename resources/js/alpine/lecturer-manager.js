@@ -1,9 +1,72 @@
 import { bulkEditMethods, bulkSelectionMethods, cloneTableData, submitBatch } from './bulk-table.js';
+import { notifyToast } from '../navigation/form-state.js';
 
-export function lecturerManager(pageLecturerIds = [], initialLecturers = {}) {
+function todayWitaDate() {
+    try {
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Makassar',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(new Date());
+    } catch {
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        const day = String(now.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    }
+}
+
+export function lecturerManager(pageLecturerIds = [], initialLecturers = {}, hasActivePeriod = true) {
     const fillSks = (component, onlyEmpty) => {
-        const tVal = component.fillTargetSks !== '' && component.fillTargetSks !== null ? Number(component.fillTargetSks) : null;
-        const mVal = component.fillMaxSks !== '' && component.fillMaxSks !== null ? Number(component.fillMaxSks) : null;
+        if (!component.hasActivePeriod) {
+            notifyToast({
+                type: 'warning',
+                title: 'Belum ada semester aktif',
+                message: 'Aktifkan semester terlebih dahulu sebelum mengatur target atau maksimum SKS.',
+                scope: 'form',
+            });
+            return;
+        }
+
+        const hasTarget = component.fillTargetSks !== '' && component.fillTargetSks !== null && component.fillTargetSks !== undefined;
+        const hasMax = component.fillMaxSks !== '' && component.fillMaxSks !== null && component.fillMaxSks !== undefined;
+
+        if (!hasTarget && !hasMax) {
+            notifyToast({
+                type: 'warning',
+                title: 'Nilai belum diisi',
+                message: 'Masukkan target SKS atau maksimum SKS terlebih dahulu.',
+                scope: 'form',
+            });
+            return;
+        }
+
+        const tVal = hasTarget ? Number(component.fillTargetSks) : null;
+        const mVal = hasMax ? Number(component.fillMaxSks) : null;
+
+        if ((tVal !== null && (!Number.isInteger(tVal) || tVal < 0 || tVal > 60))
+            || (mVal !== null && (!Number.isInteger(mVal) || mVal < 0 || mVal > 60))) {
+            notifyToast({
+                type: 'warning',
+                title: 'Nilai SKS belum valid',
+                message: 'Target dan maksimum SKS harus berupa bilangan bulat antara 0 sampai 60.',
+                scope: 'form',
+            });
+            return;
+        }
+
+        if (tVal !== null && mVal !== null && mVal < tVal) {
+            notifyToast({
+                type: 'warning',
+                title: 'Nilai SKS belum valid',
+                message: 'Maksimum SKS harus lebih besar atau sama dengan target SKS.',
+                scope: 'form',
+            });
+            return;
+        }
+
         component.targetIds().forEach((id) => {
             const lecturer = component.lecturersData[id];
             if (!lecturer) return;
@@ -17,6 +80,7 @@ export function lecturerManager(pageLecturerIds = [], initialLecturers = {}) {
     };
 
     return {
+        hasActivePeriod: Boolean(hasActivePeriod),
         selectedIds: [],
         editMode: false,
         fillTargetSks: 12,
@@ -68,8 +132,8 @@ export function lecturerManager(pageLecturerIds = [], initialLecturers = {}) {
                 leadership_from: '',
                 leadership_to: '',
                 leadership_history: [],
-                target_sks: '12',
-                max_sks: '16',
+                target_sks: this.hasActivePeriod ? '12' : '',
+                max_sks: this.hasActivePeriod ? '16' : '',
                 course_ids: [],
             });
         },
@@ -92,7 +156,7 @@ export function lecturerManager(pageLecturerIds = [], initialLecturers = {}) {
             this.formLecturer.is_leader = checked;
             if (checked) {
                 if (!this.formLecturer.leadership_from) {
-                    this.formLecturer.leadership_from = new Date().toISOString().slice(0, 10);
+                    this.formLecturer.leadership_from = todayWitaDate();
                 }
             } else {
                 this.formLecturer.leadership_position = '';

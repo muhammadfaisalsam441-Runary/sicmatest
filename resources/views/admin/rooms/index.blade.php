@@ -12,28 +12,34 @@
 @section('content')
     @php
         $oldForm = old('form');
-        $isRoomFormError = $errors->any() && ($oldForm === 'add' || str_starts_with((string) $oldForm, 'edit-'));
+        $hasFormFailure = $errors->any() || session()->has('error');
+        $isRoomFormError = $hasFormFailure && ($oldForm === 'add' || str_starts_with((string) $oldForm, 'edit-'));
+        $isBulkRoomError = $errors->any() && $oldForm === 'bulk_rooms';
         $oldRoomId = str_starts_with((string) $oldForm, 'edit-')
             ? (int) substr((string) $oldForm, 5)
             : (old('room_id') ? (int) old('room_id') : null);
         $roomManagerDefaults = [
             'formModalOpen' => $isRoomFormError || request()->boolean('tambah'),
             'roomId' => $oldRoomId,
-            'batchCapacityModalOpen' => $errors->any() && $oldForm === 'batch_capacity',
+            'batchCapacityModalOpen' => $hasFormFailure && $oldForm === 'batch_capacity',
             'batchCapacity' => $oldForm === 'batch_capacity' ? old('capacity', '') : '',
-            'batchFacilityModalOpen' => $errors->any() && $oldForm === 'batch_facility',
-            'batchFacilities' => $oldForm === 'batch_facility' ? old('facilities', '') : '',
-            'selectedIds' => in_array($oldForm, ['batch_capacity', 'batch_facility', 'batch_rooms'], true) ? old('room_ids', []) : [],
-            'closureModalOpen' => (bool) (session('closure_impact') || $oldForm === 'closure'),
+            'batchFacilityModalOpen' => $hasFormFailure && $oldForm === 'batch_facility',
+            'selectedIds' => in_array($oldForm, ['batch_capacity', 'batch_facility', 'batch_rooms'], true)
+                ? array_values(array_map('intval', (array) old('room_ids', [])))
+                : [],
+            'closureModalOpen' => (bool) (session('closure_impact') || ($hasFormFailure && $oldForm === 'closure')),
+            'hasClosureImpact' => session()->has('closure_impact'),
             'closureMode' => old('mode', 'once'),
-            'closureRoomId' => old('room_id', ''),
+            'closureRoomId' => (string) old('room_id', ''),
             'closureStart' => old('start_at', now()->format('Y-m-d\TH:i')),
             'closureEnd' => old('end_at', now()->addHours(4)->format('Y-m-d\TH:i')),
             'closureStartDate' => old('start_date', now()->toDateString()),
             'closureEndDate' => old('end_date', $activePeriodEnd ?? now()->addMonths(4)->toDateString()),
             'closureStartTime' => old('start_time', '07:30'),
             'closureEndTime' => old('end_time', '12:00'),
-            'closureDays' => old('days_of_week', [1, 2, 3, 4, 5]),
+            'closureDays' => $oldForm === 'closure'
+                ? array_values(array_map('intval', (array) old('days_of_week', [])))
+                : [1, 2, 3, 4, 5],
             'closureReason' => old('reason', ''),
             'name' => old('name', ''),
             'code' => old('code', ''),
@@ -49,9 +55,9 @@
          x-data="{
              ...roomManager(@js($rooms->pluck('id')->all()), @js($roomManagerDefaults), @js($roomsPayload ?? [])),
              reopenModalOpen: false,
-             closureToReopen: { name: '', url: '' },
-             openReopenClosureModal(name, url) {
-                 this.closureToReopen = { name, url };
+             closureToReopen: { name: '', url: '', isRecurring: false, summary: '', isUpcoming: false },
+             openReopenClosureModal(name, url, isRecurring = false, summary = '', isUpcoming = false) {
+                 this.closureToReopen = { name, url, isRecurring: Boolean(isRecurring), summary: summary || '', isUpcoming: Boolean(isUpcoming) };
                  this.reopenModalOpen = true;
                  this.$nextTick(() => window.renderIcons());
              }
@@ -63,13 +69,14 @@
              @if ($roomManagerDefaults['batchFacilityModalOpen'])
                  batchFacilityModalOpen = true;
              @endif
-             @if ($errors->any() && $oldForm === 'bulk_rooms')
+             @if ($hasFormFailure && $oldForm === 'bulk_rooms')
                  editMode = true;
              @endif
          "
          data-closure-impact="{{ session()->has('closure_impact') ? 'true' : 'false' }}"
+         data-open-add="{{ request()->boolean('tambah') ? 'true' : 'false' }}"
          :data-editing="(editMode || formModalOpen || closureModalOpen || deleteModalOpen || reopenModalOpen || batchFacilityModalOpen || batchCapacityModalOpen || selectedIds.length > 0) ? 'true' : null"
-         @sicma:navigated.document="if (! $event.detail?.failed && $el.dataset.closureImpact !== 'true' && ! @js(session()->has('closure_impact'))) { formModalOpen = false; closureModalOpen = false; deleteModalOpen = false; reopenModalOpen = false; batchFacilityModalOpen = false; batchCapacityModalOpen = false; editMode = false }">
+         x-on:sicma:navigated.document="if (! $event.detail?.failed && $el.dataset.closureImpact !== 'true' && ($event.detail?.fromForm || $el.dataset.openAdd !== 'true')) { formModalOpen = false; closureModalOpen = false; showImpactPreview = false; deleteModalOpen = false; reopenModalOpen = false; batchFacilityModalOpen = false; batchCapacityModalOpen = false; editMode = false }">
         <x-page-header title="Data ruang"
                        :subtitle="($periodName ? $periodName.' — ' : '').$totalRooms.' ruang terdaftar'">
             <x-slot:actions>
@@ -87,7 +94,7 @@
         <x-card padding="p-4" class="admin-table-card flex flex-col gap-3 shadow-xs">
             {{-- Tabs Filter Status --}}
             <div class="flex flex-wrap items-center gap-1.5">
-                <a href="{{ route('admin.rooms.index', array_filter(['filter' => null, 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage])) }}"
+                <a href="{{ route('admin.rooms.index', array_filter(['filter' => null, 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
                    @class([
                        'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition',
                        'bg-primary text-white shadow-2xs' => $filter === 'semua',
@@ -96,7 +103,7 @@
                     <span>Semua</span>
                     <span class="rounded-full px-1.5 py-0.5 text-[10px] {{ $filter === 'semua' ? 'bg-white/20 text-white' : 'bg-surface text-muted' }}">{{ $totalRooms }}</span>
                 </a>
-                <a href="{{ route('admin.rooms.index', array_filter(['filter' => 'verifikasi', 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage])) }}"
+                <a href="{{ route('admin.rooms.index', array_filter(['filter' => 'verifikasi', 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
                    @class([
                        'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition',
                        'bg-warning text-white shadow-2xs' => $filter === 'verifikasi',
@@ -106,7 +113,7 @@
                     <span>Perlu Verifikasi</span>
                     <span class="rounded-full px-1.5 py-0.5 text-[10px] {{ $filter === 'verifikasi' ? 'bg-white/20 text-white' : 'bg-warning-soft text-warning-ink border border-warning/20' }}">{{ $unverifiedCount }}</span>
                 </a>
-                <a href="{{ route('admin.rooms.index', array_filter(['filter' => 'kuliah', 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage])) }}"
+                <a href="{{ route('admin.rooms.index', array_filter(['filter' => 'kuliah', 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
                    @class([
                        'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition',
                        'bg-primary text-white shadow-2xs' => $filter === 'kuliah',
@@ -116,7 +123,7 @@
                     <span>Ruang Kuliah</span>
                     <span class="rounded-full px-1.5 py-0.5 text-[10px] {{ $filter === 'kuliah' ? 'bg-white/20 text-white' : 'bg-surface text-muted' }}">{{ $classroomCount }}</span>
                 </a>
-                <a href="{{ route('admin.rooms.index', array_filter(['filter' => 'lab', 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage])) }}"
+                <a href="{{ route('admin.rooms.index', array_filter(['filter' => 'lab', 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
                    @class([
                        'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition',
                        'bg-indigo-600 text-white shadow-2xs' => $filter === 'lab',
@@ -126,7 +133,7 @@
                     <span>Laboratorium</span>
                     <span class="rounded-full px-1.5 py-0.5 text-[10px] {{ $filter === 'lab' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-700' }}">{{ $labCount }}</span>
                 </a>
-                <a href="{{ route('admin.rooms.index', array_filter(['filter' => 'ditutup', 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage])) }}"
+                <a href="{{ route('admin.rooms.index', array_filter(['filter' => 'ditutup', 'q' => $keyword, 'gedung' => $buildingFilter, 'per_page' => $perPage, 'sort' => $sort !== 'name' ? $sort : null, 'dir' => $dir !== 'asc' ? $dir : null])) }}"
                    @class([
                        'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition',
                        'bg-danger text-white shadow-2xs' => $filter === 'ditutup',
@@ -225,9 +232,23 @@
                     </thead>
                     <tbody class="divide-y divide-border">
                         @forelse ($rooms as $index => $room)
-                            @php($isClosed = $closures->firstWhere('room_id', $room->id))
+                            @php
+                                $isClosed = $closures->firstWhere('room_id', $room->id);
+                                $upcomingForRoom = $isClosed ? null : $upcomingClosures->firstWhere('room_id', $room->id);
+                                $rowHasError = $isBulkRoomError && (
+                                    $errors->has("rooms.{$index}.id")
+                                    || $errors->has("rooms.{$index}.name")
+                                    || $errors->has("rooms.{$index}.building")
+                                    || $errors->has("rooms.{$index}.floor")
+                                    || $errors->has("rooms.{$index}.type")
+                                    || $errors->has("rooms.{$index}.capacity")
+                                );
+                            @endphp
 
-                            <tr class="border-b border-border transition hover:bg-primary-soft/20" :class="{ 'bg-primary-soft/30': selectedIds.map(Number).includes({{ $room->id }}) }">
+                            <tr @class([
+                                'border-b border-border transition hover:bg-primary-soft/20',
+                                'bg-danger-soft/20' => $rowHasError,
+                            ]) :class="{ 'bg-primary-soft/30': selectedIds.map(Number).includes({{ $room->id }}) }">
                                 {{-- Checkbox --}}
                                 <td class="px-4 py-3 text-center">
                                     <input type="checkbox"
@@ -248,11 +269,20 @@
                                         <input type="text"
                                                form="bulkRoomForm"
                                                name="rooms[{{ $index }}][name]"
-                                               value="{{ $room->name }}"
+                                               value="{{ $roomsPayload[$room->id]['name'] ?? $room->name }}"
                                                :disabled="!editMode"
                                                x-model="roomsData[{{ $room->id }}].name"
                                                required
-                                               class="w-40 rounded-control border border-border bg-surface px-2.5 py-1 text-sm font-semibold text-ink focus:border-primary focus:outline-none">
+                                               @class([
+                                                   'w-40 rounded-control border bg-surface px-2.5 py-1 text-sm font-semibold text-ink focus:border-primary focus:outline-none',
+                                                   'border-danger' => $isBulkRoomError && $errors->has("rooms.{$index}.name"),
+                                                   'border-border' => ! ($isBulkRoomError && $errors->has("rooms.{$index}.name")),
+                                               ])>
+                                        @if ($isBulkRoomError)
+                                            @error("rooms.{$index}.name")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                         <span class="font-mono text-[10px] text-muted">Kode: {{ $room->code }}</span>
                                     </div>
                                 </td>
@@ -277,25 +307,43 @@
                                             </span>
                                         @endif
                                     </div>
-                                    <div x-show="editMode" x-cloak class="flex items-center gap-1.5">
-                                        <input type="text"
-                                               form="bulkRoomForm"
-                                               name="rooms[{{ $index }}][building]"
-                                               value="{{ $room->building?->name }}"
-                                               :disabled="!editMode"
-                                               x-model="roomsData[{{ $room->id }}].building"
-                                               list="building-suggestions"
-                                               placeholder="Gedung..."
-                                               class="w-28 rounded-control border border-border bg-surface px-2.5 py-1 text-xs text-ink focus:border-primary focus:outline-none">
-                                        <input type="number" min="0" max="20"
-                                               form="bulkRoomForm"
-                                               name="rooms[{{ $index }}][floor]"
-                                               value="{{ $room->floor }}"
-                                               :disabled="!editMode"
-                                               x-model="roomsData[{{ $room->id }}].floor"
-                                               placeholder="Lt"
-                                               title="Lantai"
-                                               class="w-14 rounded-control border border-border bg-surface px-2 py-1 text-center text-xs text-ink focus:border-primary focus:outline-none">
+                                    <div x-show="editMode" x-cloak class="flex flex-col gap-1">
+                                        <div class="flex items-center gap-1.5">
+                                            <input type="text"
+                                                   form="bulkRoomForm"
+                                                   name="rooms[{{ $index }}][building]"
+                                                   value="{{ $roomsPayload[$room->id]['building'] ?? $room->building?->name }}"
+                                                   :disabled="!editMode"
+                                                   x-model="roomsData[{{ $room->id }}].building"
+                                                   list="building-suggestions"
+                                                   placeholder="Gedung..."
+                                                   @class([
+                                                       'w-28 rounded-control border bg-surface px-2.5 py-1 text-xs text-ink focus:border-primary focus:outline-none',
+                                                       'border-danger' => $isBulkRoomError && $errors->has("rooms.{$index}.building"),
+                                                       'border-border' => ! ($isBulkRoomError && $errors->has("rooms.{$index}.building")),
+                                                   ])>
+                                            <input type="number" min="0" max="20"
+                                                   form="bulkRoomForm"
+                                                   name="rooms[{{ $index }}][floor]"
+                                                   value="{{ $roomsPayload[$room->id]['floor'] ?? $room->floor }}"
+                                                   :disabled="!editMode"
+                                                   x-model="roomsData[{{ $room->id }}].floor"
+                                                   placeholder="Lt"
+                                                   title="Lantai"
+                                                   @class([
+                                                       'w-14 rounded-control border bg-surface px-2 py-1 text-center text-xs text-ink focus:border-primary focus:outline-none',
+                                                       'border-danger' => $isBulkRoomError && $errors->has("rooms.{$index}.floor"),
+                                                       'border-border' => ! ($isBulkRoomError && $errors->has("rooms.{$index}.floor")),
+                                                   ])>
+                                        </div>
+                                        @if ($isBulkRoomError)
+                                            @error("rooms.{$index}.building")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                            @error("rooms.{$index}.floor")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                     </div>
                                 </td>
 
@@ -305,24 +353,44 @@
                                         @if ($room->type === RoomType::Classroom)
                                             <span class="inline-flex items-center gap-1 rounded-full border border-border bg-page px-2.5 py-0.5 text-xs font-semibold text-muted">
                                                 <i data-lucide="door-closed" class="size-3 text-primary"></i>
-                                                Ruang Kuliah
+                                                {{ $room->type->label() }}
                                             </span>
-                                        @else
+                                        @elseif ($room->type === RoomType::Lab)
                                             <span class="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
                                                 <i data-lucide="wrench" class="size-3 text-indigo-600"></i>
-                                                Laboratorium
+                                                {{ $room->type->label() }}
+                                            </span>
+                                        @elseif ($room->type === RoomType::Workshop)
+                                            <span class="inline-flex items-center gap-1 rounded-full border border-warning/30 bg-warning-soft/70 px-2.5 py-0.5 text-xs font-semibold text-warning-ink">
+                                                <i data-lucide="wrench" class="size-3 text-warning"></i>
+                                                {{ $room->type->label() }}
+                                            </span>
+                                        @else
+                                            <span class="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-semibold text-muted">
+                                                <i data-lucide="door-closed" class="size-3 text-muted"></i>
+                                                {{ $room->type->label() }}
                                             </span>
                                         @endif
                                     </div>
-                                    <div x-show="editMode" x-cloak class="flex justify-center">
+                                    <div x-show="editMode" x-cloak class="flex flex-col items-center gap-1">
                                         <select form="bulkRoomForm"
                                                 name="rooms[{{ $index }}][type]"
                                                 :disabled="!editMode"
                                                 x-model="roomsData[{{ $room->id }}].type"
-                                                class="w-36 rounded-control border border-border bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-primary focus:outline-none">
-                                            <option value="classroom" @selected($room->type === RoomType::Classroom)>Ruang Kuliah</option>
-                                            <option value="lab" @selected($room->type === RoomType::Lab)>Laboratorium</option>
+                                                @class([
+                                                    'w-36 rounded-control border bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-primary focus:outline-none',
+                                                    'border-danger' => $isBulkRoomError && $errors->has("rooms.{$index}.type"),
+                                                    'border-border' => ! ($isBulkRoomError && $errors->has("rooms.{$index}.type")),
+                                                ])>
+                                            @foreach (RoomType::cases() as $roomTypeCase)
+                                                <option value="{{ $roomTypeCase->value }}" @selected(($roomsPayload[$room->id]['type'] ?? $room->type->value) === $roomTypeCase->value)>{{ $roomTypeCase->label() }}</option>
+                                            @endforeach
                                         </select>
+                                        @if ($isBulkRoomError)
+                                            @error("rooms.{$index}.type")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                     </div>
                                 </td>
 
@@ -341,31 +409,52 @@
                                             </button>
                                         @endif
                                     </div>
-                                    <div x-show="editMode" x-cloak class="flex justify-center">
+                                    <div x-show="editMode" x-cloak class="flex flex-col items-center gap-1">
                                         <input type="number" min="1" max="1000"
                                                form="bulkRoomForm"
                                                name="rooms[{{ $index }}][capacity]"
-                                               value="{{ $room->capacity }}"
+                                               value="{{ $roomsPayload[$room->id]['capacity'] ?? $room->capacity }}"
                                                :disabled="!editMode"
                                                x-model="roomsData[{{ $room->id }}].capacity"
                                                placeholder="0 kursi"
-                                               class="w-24 rounded-control border border-primary/40 bg-surface px-2.5 py-1 text-center text-sm font-bold text-ink focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none shadow-xs">
+                                               @class([
+                                                   'w-24 rounded-control border bg-surface px-2.5 py-1 text-center text-sm font-bold text-ink focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none shadow-xs',
+                                                   'border-danger' => $isBulkRoomError && $errors->has("rooms.{$index}.capacity"),
+                                                   'border-primary/40' => ! ($isBulkRoomError && $errors->has("rooms.{$index}.capacity")),
+                                               ])>
+                                        @if ($isBulkRoomError)
+                                            @error("rooms.{$index}.capacity")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                     </div>
                                 </td>
 
                                 {{-- Status Ketersediaan --}}
                                 <td class="px-4 py-3 text-center">
-                                    @if ($isClosed)
-                                        <span class="inline-flex items-center gap-1.5 rounded-full border border-danger/30 bg-danger-soft/70 px-2.5 py-0.5 text-xs font-semibold text-danger" title="{{ $isClosed->reason }}">
-                                            <span class="size-1.5 rounded-full bg-danger"></span>
-                                            Ditutup
-                                        </span>
-                                    @else
-                                        <span class="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success-soft/70 px-2.5 py-0.5 text-xs font-semibold text-success">
-                                            <span class="size-1.5 rounded-full bg-success"></span>
-                                            Tersedia
-                                        </span>
-                                    @endif
+                                    <div class="flex flex-col items-center gap-1">
+                                        @if ($isClosed)
+                                            <span class="inline-flex items-center gap-1.5 rounded-full border border-danger/30 bg-danger-soft/70 px-2.5 py-0.5 text-xs font-semibold text-danger" title="{{ $isClosed->reason }}">
+                                                <span class="size-1.5 rounded-full bg-danger"></span>
+                                                Ditutup
+                                            </span>
+                                        @elseif (! $room->is_bookable)
+                                            <span class="inline-flex items-center gap-1.5 rounded-full border border-warning/30 bg-warning-soft/70 px-2.5 py-0.5 text-xs font-semibold text-warning-ink" title="Ruang dinonaktifkan untuk pemesanan Keti">
+                                                <span class="size-1.5 rounded-full bg-warning"></span>
+                                                Tidak dapat dipesan
+                                            </span>
+                                        @else
+                                            <span class="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success-soft/70 px-2.5 py-0.5 text-xs font-semibold text-success">
+                                                <span class="size-1.5 rounded-full bg-success"></span>
+                                                Tersedia
+                                            </span>
+                                        @endif
+                                        @if ($upcomingForRoom)
+                                            <span class="text-[10px] font-medium text-warning-ink" title="{{ $upcomingForRoom->reason }}">
+                                                Terjadwal tutup {{ Wita::date($upcomingForRoom->start_at) }}
+                                            </span>
+                                        @endif
+                                    </div>
                                 </td>
 
                                 {{-- Aksi Cepat --}}
@@ -374,9 +463,9 @@
                                         {{-- Tombol Tutup / Buka Ruang Cepat --}}
                                         @if ($isClosed)
                                             <button type="button"
-                                                    @click="openReopenClosureModal(@js($room->name), @js(route('admin.closures.destroy', $isClosed)))"
+                                                    @click="openReopenClosureModal(@js($room->name), @js(route('admin.closures.destroy', $isClosed)), @js($isClosed->is_recurring), @js($isClosed->scheduleSummary()), false)"
                                                     class="inline-flex items-center gap-1 rounded-control border border-danger/40 bg-danger-soft/60 px-2 py-1 text-xs font-semibold text-danger hover:bg-danger hover:text-white transition cursor-pointer"
-                                                    title="Buka kembali ruang ini sekarang">
+                                                    title="{{ $isClosed->is_recurring ? 'Hapus aturan penutupan berulang untuk membuka ruang' : 'Buka kembali ruang ini sekarang' }}">
                                                 <i data-lucide="lock-open" class="size-3.5" aria-hidden="true"></i>
                                                 <span>Buka</span>
                                             </button>

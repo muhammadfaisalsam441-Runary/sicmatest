@@ -13,6 +13,22 @@
 @section('content')
     @php
         $oldForm = old('form');
+        $hasFormFailure = $errors->any() || session()->has('error');
+        $isBulkLecturerError = $errors->any() && $oldForm === 'bulk_lecturers';
+        $oldLecturerModel = $oldForm === 'lecturer' && old('lecturer_id')
+            ? $lecturers->getCollection()->firstWhere('id', (int) old('lecturer_id'))
+            : null;
+        $oldLeadershipHistory = $oldLecturerModel
+            ? $oldLecturerModel->leadershipTerms
+                ->filter(fn ($term) => $term->valid_to !== null && $term->valid_to->lt(today()))
+                ->sortByDesc('valid_to')
+                ->values()
+                ->map(fn ($term): array => [
+                    'position' => $term->position,
+                    'from' => $term->valid_from->format('d M Y'),
+                    'to' => $term->valid_to->format('d M Y'),
+                ])->all()
+            : [];
         $oldLecturerPayload = $oldForm === 'lecturer' ? [
             'id' => old('lecturer_id') ? (int) old('lecturer_id') : null,
             'updateUrl' => old('update_url') ?: null,
@@ -28,7 +44,7 @@
             'leadership_position' => old('leadership_position', ''),
             'leadership_from' => old('leadership_from', ''),
             'leadership_to' => old('leadership_to', ''),
-            'leadership_history' => [],
+            'leadership_history' => $oldLeadershipHistory,
             'target_sks' => old('target_sks', ''),
             'max_sks' => old('max_sks', ''),
             'course_ids' => array_map('strval', (array) old('course_ids', [])),
@@ -37,9 +53,9 @@
     @endphp
 
     <div class="flex flex-col gap-4 admin-page-stack"
-         x-data="lecturerManager(@js($lecturers->pluck('id')->all()), @js($lecturersPayload ?? []))"
+         x-data="lecturerManager(@js($lecturers->pluck('id')->all()), @js($lecturersPayload ?? []), @js($period !== null))"
          x-init="
-             @if ($errors->any())
+             @if ($hasFormFailure)
                  @if ($oldForm === 'batch_target')
                      selectedIds = @js(array_map('intval', (array) old('lecturer_ids', [])));
                      batchTargetModalOpen = true;
@@ -53,7 +69,7 @@
              @endif
          "
          :data-editing="(editMode || formModalOpen || batchTargetModalOpen || importModalOpen || selectedIds.length > 0) ? 'true' : null"
-         @sicma:navigated.document="if (! $event.detail?.failed) { formModalOpen = false; batchTargetModalOpen = false; importModalOpen = false; editMode = false }">
+         x-on:sicma:navigated.document="if (! $event.detail?.failed) { formModalOpen = false; batchTargetModalOpen = false; importModalOpen = false; editMode = false }">
         <x-page-header title="Data dosen dari jadwal" :subtitle="$period ? $period->name.' — '.$total.' dosen terdaftar' : $total.' dosen terdaftar'">
             <x-slot:actions>
                 <x-button variant="secondary" size="sm" icon="download" :href="route('admin.lecturers.export', request()->only(['filter', 'q', 'sort', 'dir']))" download>Unduh CSV</x-button>
@@ -164,15 +180,19 @@
 
             {{-- Bar Bantuan Cepat saat Mode Edit Massal Aktif --}}
             <x-bulk-edit-bar form="bulkLecturerForm" label="Target / Maks SKS cepat:">
-                <input type="number" min="0" max="60" x-model="fillTargetSks" aria-label="Target SKS cepat" placeholder="Target" class="w-16 rounded border border-border bg-surface px-2 py-1 text-center text-xs font-semibold text-ink focus:border-primary focus:outline-none">
-                <span class="text-muted">/</span>
-                <input type="number" min="0" max="60" x-model="fillMaxSks" aria-label="Maks SKS cepat" placeholder="Maks" class="w-16 rounded border border-border bg-surface px-2 py-1 text-center text-xs font-semibold text-ink focus:border-primary focus:outline-none">
-                <button type="button" @click="applyFillEmptySks()" class="cursor-pointer rounded border border-primary/40 bg-surface px-2.5 py-1 text-xs font-semibold text-primary shadow-xs transition hover:bg-primary hover:text-white">
-                    Isi yang Kosong
-                </button>
-                <button type="button" @click="applyFillAllSks()" class="cursor-pointer rounded border border-primary/40 bg-primary/15 px-2.5 py-1 text-xs font-semibold text-primary shadow-xs transition hover:bg-primary hover:text-white"
-                        x-text="selectedIds.length > 0 ? 'Terapkan ke ' + selectedIds.length + ' Dosen Terpilih' : 'Terapkan ke Semua Tampil (' + visibleIds.length + ')'">
-                </button>
+                @if ($period !== null)
+                    <input type="number" min="0" max="60" x-model="fillTargetSks" aria-label="Target SKS cepat" placeholder="Target" class="w-16 rounded border border-border bg-surface px-2 py-1 text-center text-xs font-semibold text-ink focus:border-primary focus:outline-none">
+                    <span class="text-muted">/</span>
+                    <input type="number" min="0" max="60" x-model="fillMaxSks" aria-label="Maks SKS cepat" placeholder="Maks" class="w-16 rounded border border-border bg-surface px-2 py-1 text-center text-xs font-semibold text-ink focus:border-primary focus:outline-none">
+                    <button type="button" @click="applyFillEmptySks()" class="cursor-pointer rounded border border-primary/40 bg-surface px-2.5 py-1 text-xs font-semibold text-primary shadow-xs transition hover:bg-primary hover:text-white">
+                        Isi yang Kosong
+                    </button>
+                    <button type="button" @click="applyFillAllSks()" class="cursor-pointer rounded border border-primary/40 bg-primary/15 px-2.5 py-1 text-xs font-semibold text-primary shadow-xs transition hover:bg-primary hover:text-white"
+                            x-text="selectedIds.length > 0 ? 'Terapkan ke ' + selectedIds.length + ' Dosen Terpilih' : 'Terapkan ke Semua Tampil (' + visibleIds.length + ')'">
+                    </button>
+                @else
+                    <span class="text-xs text-warning-ink">Aktifkan semester terlebih dahulu untuk mengubah Target/Maks SKS.</span>
+                @endif
             </x-bulk-edit-bar>
 
             {{-- TABEL DATA DOSEN --}}
@@ -220,14 +240,24 @@
                                 $upcomingTerm = $activeTerm
                                     ? null
                                     : $lecturer->leadershipTerms
-                                        ->filter(fn ($term) => $term->valid_from->isFuture())
+                                        ->filter(fn ($term) => $term->valid_from->gt(today()))
                                         ->sortBy('valid_from')
                                         ->first();
                                 $currentTerm = $activeTerm ?? $upcomingTerm;
                                 $pastTerms = $lecturer->leadershipTerms
-                                    ->filter(fn ($term) => $term->valid_to !== null && $term->valid_to->isPast())
+                                    ->filter(fn ($term) => $term->valid_to !== null && $term->valid_to->lt(today()))
                                     ->sortByDesc('valid_to')
                                     ->values();
+                                $rowHasError = $isBulkLecturerError && (
+                                    $errors->has("lecturers.{$index}.id")
+                                    || $errors->has("lecturers.{$index}.name")
+                                    || $errors->has("lecturers.{$index}.nip")
+                                    || $errors->has("lecturers.{$index}.nidn")
+                                    || $errors->has("lecturers.{$index}.homebase")
+                                    || $errors->has("lecturers.{$index}.profile_status")
+                                    || $errors->has("lecturers.{$index}.target_sks")
+                                    || $errors->has("lecturers.{$index}.max_sks")
+                                );
                                 $target = $lecturer->loadTargets->first();
                                 $isVerified = $lecturer->profile_status === LecturerProfileStatus::Verified;
                                 $selection = $courseSelections[$lecturer->id];
@@ -258,7 +288,10 @@
                                 ];
                             @endphp
 
-                            <tr class="border-b border-border transition hover:bg-primary-soft/20" :class="{ 'bg-primary-soft/30': selectedIds.includes({{ $lecturer->id }}) }">
+                            <tr @class([
+                                'border-b border-border transition hover:bg-primary-soft/20',
+                                'bg-danger-soft/20' => $rowHasError,
+                            ]) :class="{ 'bg-primary-soft/30': selectedIds.includes({{ $lecturer->id }}) }">
                                 {{-- Checkbox --}}
                                 <td class="px-4 py-3 text-center">
                                     <input type="checkbox"
@@ -292,17 +325,42 @@
                                         <input type="text" form="bulkLecturerForm" name="lecturers[{{ $index }}][name]"
                                                x-model="lecturersData[{{ $lecturer->id }}].name" :disabled="!editMode" required
                                                placeholder="Nama & gelar"
-                                               class="w-full min-w-[200px] rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-ink focus:border-primary focus:outline-none">
+                                               @class([
+                                                   'w-full min-w-[200px] rounded-control border bg-surface px-2.5 py-1 text-xs font-semibold text-ink focus:border-primary focus:outline-none',
+                                                   'border-danger' => $isBulkLecturerError && $errors->has("lecturers.{$index}.name"),
+                                                   'border-border' => ! ($isBulkLecturerError && $errors->has("lecturers.{$index}.name")),
+                                               ])>
+                                        @if ($isBulkLecturerError)
+                                            @error("lecturers.{$index}.name")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                         <div class="flex flex-wrap gap-1.5">
                                             <input type="text" form="bulkLecturerForm" name="lecturers[{{ $index }}][nip]"
                                                    x-model="lecturersData[{{ $lecturer->id }}].nip" :disabled="!editMode"
                                                    placeholder="NIP (18 digit)" inputmode="numeric"
-                                                   class="w-36 rounded-control border border-border bg-surface px-2 py-1 font-mono text-[11px] text-ink focus:border-primary focus:outline-none">
+                                                   @class([
+                                                       'w-36 rounded-control border bg-surface px-2 py-1 font-mono text-[11px] text-ink focus:border-primary focus:outline-none',
+                                                       'border-danger' => $isBulkLecturerError && $errors->has("lecturers.{$index}.nip"),
+                                                       'border-border' => ! ($isBulkLecturerError && $errors->has("lecturers.{$index}.nip")),
+                                                   ])>
                                             <input type="text" form="bulkLecturerForm" name="lecturers[{{ $index }}][nidn]"
                                                    x-model="lecturersData[{{ $lecturer->id }}].nidn" :disabled="!editMode"
                                                    placeholder="NIDN"
-                                                   class="w-28 rounded-control border border-border bg-surface px-2 py-1 font-mono text-[11px] text-ink focus:border-primary focus:outline-none">
+                                                   @class([
+                                                       'w-28 rounded-control border bg-surface px-2 py-1 font-mono text-[11px] text-ink focus:border-primary focus:outline-none',
+                                                       'border-danger' => $isBulkLecturerError && $errors->has("lecturers.{$index}.nidn"),
+                                                       'border-border' => ! ($isBulkLecturerError && $errors->has("lecturers.{$index}.nidn")),
+                                                   ])>
                                         </div>
+                                        @if ($isBulkLecturerError)
+                                            @error("lecturers.{$index}.nip")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                            @error("lecturers.{$index}.nidn")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                     </div>
                                 </td>
 
@@ -324,15 +382,24 @@
                                             <span class="mt-1 block text-[11px] text-muted">{{ collect([$lecturer->functional_position, $lecturer->rank, $lecturer->grade])->filter()->implode(' • ') }}</span>
                                         @endif
                                     </div>
-                                    <div x-show="editMode" x-cloak>
+                                    <div x-show="editMode" x-cloak class="flex flex-col gap-1">
                                         <select form="bulkLecturerForm" name="lecturers[{{ $index }}][homebase]"
                                                 x-model="lecturersData[{{ $lecturer->id }}].homebase" :disabled="!editMode"
-                                                class="w-36 rounded-control border border-border bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-primary focus:outline-none">
+                                                @class([
+                                                    'w-36 rounded-control border bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-primary focus:outline-none',
+                                                    'border-danger' => $isBulkLecturerError && $errors->has("lecturers.{$index}.homebase"),
+                                                    'border-border' => ! ($isBulkLecturerError && $errors->has("lecturers.{$index}.homebase")),
+                                                ])>
                                             <option value="">Belum diatur</option>
                                             <option value="ptik">PTIK</option>
                                             <option value="tekom">Teknik Komputer</option>
                                             <option value="external">Luar JTIK</option>
                                         </select>
+                                        @if ($isBulkLecturerError)
+                                            @error("lecturers.{$index}.homebase")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                     </div>
                                 </td>
 
@@ -360,13 +427,22 @@
                                             {{ $lecturer->profile_status->label() }}
                                         </x-status-badge>
                                     </div>
-                                    <div x-show="editMode" x-cloak>
+                                    <div x-show="editMode" x-cloak class="flex flex-col gap-1">
                                         <select form="bulkLecturerForm" name="lecturers[{{ $index }}][profile_status]"
                                                 x-model="lecturersData[{{ $lecturer->id }}].profile_status" :disabled="!editMode"
-                                                class="w-36 rounded-control border border-border bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-primary focus:outline-none">
+                                                @class([
+                                                    'w-36 rounded-control border bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-primary focus:outline-none',
+                                                    'border-danger' => $isBulkLecturerError && $errors->has("lecturers.{$index}.profile_status"),
+                                                    'border-border' => ! ($isBulkLecturerError && $errors->has("lecturers.{$index}.profile_status")),
+                                                ])>
                                             <option value="verified">Terverifikasi</option>
                                             <option value="unverified">Perlu verifikasi</option>
                                         </select>
+                                        @if ($isBulkLecturerError)
+                                            @error("lecturers.{$index}.profile_status")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                     </div>
                                 </td>
 
@@ -374,7 +450,7 @@
                                 <td class="px-4 py-3">
                                     <div x-show="!editMode" class="flex flex-col gap-0.5 text-xs">
                                         @if ($target && ($target->target_sks !== null || $target->max_sks !== null))
-                                            <span class="font-bold text-ink">{{ (int) ($target->target_sks ?? 0) }} SKS <span class="font-normal text-muted">/ maks {{ (int) ($target->max_sks ?? 16) }} SKS</span></span>
+                                            <span class="font-bold text-ink">{{ $target->target_sks !== null ? ((int) $target->target_sks).' SKS' : '—' }} <span class="font-normal text-muted">/ maks {{ $target->max_sks !== null ? ((int) $target->max_sks).' SKS' : '—' }}</span></span>
                                         @else
                                             <span class="text-muted/70 italic">Belum ditetapkan</span>
                                         @endif
@@ -383,18 +459,39 @@
                                             {{ $selection['count'] }} MK diampu
                                         </span>
                                     </div>
-                                    <div x-show="editMode" x-cloak class="flex items-center gap-1.5">
-                                        <input type="number" min="0" max="60" form="bulkLecturerForm"
-                                               name="lecturers[{{ $index }}][target_sks]"
-                                               x-model="lecturersData[{{ $lecturer->id }}].target_sks" :disabled="!editMode"
-                                               placeholder="Target" title="Target SKS"
-                                               class="w-16 rounded-control border border-primary/40 bg-surface px-2 py-1 text-center text-xs font-bold text-ink focus:border-primary focus:outline-none">
-                                        <span class="text-xs text-muted">/</span>
-                                        <input type="number" min="0" max="60" form="bulkLecturerForm"
-                                               name="lecturers[{{ $index }}][max_sks]"
-                                               x-model="lecturersData[{{ $lecturer->id }}].max_sks" :disabled="!editMode"
-                                               placeholder="Maks" title="Maksimum SKS"
-                                               class="w-16 rounded-control border border-border bg-surface px-2 py-1 text-center text-xs font-semibold text-ink focus:border-primary focus:outline-none">
+                                    <div x-show="editMode" x-cloak class="flex flex-col gap-1">
+                                        <div class="flex items-center gap-1.5">
+                                            <input type="number" min="0" max="60" form="bulkLecturerForm"
+                                                   name="lecturers[{{ $index }}][target_sks]"
+                                                   x-model="lecturersData[{{ $lecturer->id }}].target_sks" :disabled="!editMode || !hasActivePeriod"
+                                                   placeholder="Target" title="{{ $period ? 'Target SKS' : 'Belum ada semester aktif' }}"
+                                                   @class([
+                                                       'w-16 rounded-control border bg-surface px-2 py-1 text-center text-xs font-bold text-ink focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:bg-page disabled:text-muted',
+                                                       'border-danger' => $isBulkLecturerError && $errors->has("lecturers.{$index}.target_sks"),
+                                                       'border-primary/40' => ! ($isBulkLecturerError && $errors->has("lecturers.{$index}.target_sks")),
+                                                   ])>
+                                            <span class="text-xs text-muted">/</span>
+                                            <input type="number" min="0" max="60" form="bulkLecturerForm"
+                                                   name="lecturers[{{ $index }}][max_sks]"
+                                                   x-model="lecturersData[{{ $lecturer->id }}].max_sks" :disabled="!editMode || !hasActivePeriod"
+                                                   placeholder="Maks" title="{{ $period ? 'Maksimum SKS' : 'Belum ada semester aktif' }}"
+                                                   @class([
+                                                       'w-16 rounded-control border bg-surface px-2 py-1 text-center text-xs font-semibold text-ink focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:bg-page disabled:text-muted',
+                                                       'border-danger' => $isBulkLecturerError && $errors->has("lecturers.{$index}.max_sks"),
+                                                       'border-border' => ! ($isBulkLecturerError && $errors->has("lecturers.{$index}.max_sks")),
+                                                   ])>
+                                        </div>
+                                        @if (! $period)
+                                            <span class="text-[10px] text-muted">Butuh semester aktif</span>
+                                        @endif
+                                        @if ($isBulkLecturerError)
+                                            @error("lecturers.{$index}.target_sks")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                            @error("lecturers.{$index}.max_sks")
+                                                <p class="text-[11px] font-medium text-danger">{{ $message }}</p>
+                                            @enderror
+                                        @endif
                                     </div>
                                 </td>
 

@@ -34,9 +34,9 @@ class BatchLecturerRequest extends FormRequest
         return [
             'action' => ['required', 'string', Rule::in(self::ACTIONS)],
             'lecturer_ids' => ['required', 'array', 'min:1'],
-            'lecturer_ids.*' => ['integer', 'exists:lecturers,id'],
-            'target_sks' => ['nullable', 'numeric', 'min:0', 'max:60'],
-            'max_sks' => ['nullable', 'numeric', 'min:0', 'max:60', ...($this->filled('target_sks') ? ['gte:target_sks'] : [])],
+            'lecturer_ids.*' => ['integer', Rule::exists('lecturers', 'id')->whereNull('deleted_at')],
+            'target_sks' => ['exclude_unless:action,set_target_sks', 'required', 'integer', 'min:0', 'max:60'],
+            'max_sks' => ['exclude_unless:action,set_target_sks', 'required', 'integer', 'min:0', 'max:60', ...($this->filled('target_sks') ? ['gte:target_sks'] : [])],
         ];
     }
 
@@ -47,6 +47,10 @@ class BatchLecturerRequest extends FormRequest
     {
         return [
             'lecturer_ids.required' => 'Pilih minimal satu dosen.',
+            'target_sks.required' => 'Target SKS wajib diisi.',
+            'target_sks.integer' => 'Target SKS harus berupa bilangan bulat.',
+            'max_sks.required' => 'Maksimum SKS wajib diisi.',
+            'max_sks.integer' => 'Maksimum SKS harus berupa bilangan bulat.',
             'max_sks.gte' => 'Maksimum SKS harus lebih besar atau sama dengan target SKS.',
         ];
     }

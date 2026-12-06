@@ -4,7 +4,6 @@ import {
     cloneTableData,
     fillPositiveField,
     submitBatch,
-    submitFormElement,
 } from './bulk-table.js';
 
 function parseEditId(val) {
@@ -26,18 +25,18 @@ export function roomManager(pageRoomIds = [], defaults = {}, initialRooms = {}) 
         fillEmptyValue: 40,
         originalRooms: cloneTableData(initialRooms),
         roomsData: cloneTableData(initialRooms),
-        selectedIds: defaults.selectedIds ?? [],
+        selectedIds: (defaults.selectedIds ?? []).map(Number).filter((id) => Number.isFinite(id) && id > 0),
         formModalOpen: Boolean(defaults.formModalOpen),
         closureModalOpen: Boolean(defaults.closureModalOpen),
+        showImpactPreview: Boolean(defaults.hasClosureImpact),
         deleteModalOpen: false,
         batchFacilityModalOpen: false,
         batchCapacityModalOpen: Boolean(defaults.batchCapacityModalOpen),
         batchCapacity: defaults.batchCapacity ?? '',
-        batchCapacityConfirming: false,
         batchAction: '',
         batchParams: { building: '', type: '' },
         closureMode: defaults.closureMode ?? 'once',
-        closureRoomId: defaults.closureRoomId ?? '',
+        closureRoomId: defaults.closureRoomId ? String(defaults.closureRoomId) : '',
         closureStart: defaults.closureStart ?? '',
         closureEnd: defaults.closureEnd ?? '',
         closureStartDate: defaults.closureStartDate ?? '',
@@ -109,24 +108,43 @@ export function roomManager(pageRoomIds = [], defaults = {}, initialRooms = {}) 
             this.$nextTick(() => window.renderIcons());
         },
 
-        openClosureModal(roomId, mode = null) {
-            if (roomId) this.closureRoomId = roomId;
-            if (mode) this.closureMode = mode;
+        openClosureModal(roomId = null, mode = null) {
+            this.closureRoomId = roomId ? String(roomId) : '';
+            this.closureMode = mode || 'once';
+            this.showImpactPreview = false;
             this.closureModalOpen = true;
             this.$nextTick(() => window.renderIcons());
         },
 
+        closeClosureModal() {
+            this.closureModalOpen = false;
+            this.showImpactPreview = false;
+        },
+
+        clearImpactPreview() {
+            this.showImpactPreview = false;
+        },
+
+        setClosureDay(day, checked) {
+            const target = Number(day);
+            if (checked) {
+                if (!this.closureDays.includes(target)) {
+                    this.closureDays = [...this.closureDays, target].sort((a, b) => a - b);
+                }
+            } else {
+                this.closureDays = this.closureDays.filter((d) => d !== target);
+            }
+            this.clearImpactPreview();
+        },
+
         toggleClosureDay(day) {
             const target = Number(day);
-            if (this.closureDays.includes(target)) {
-                this.closureDays = this.closureDays.filter((d) => d !== target);
-            } else {
-                this.closureDays = [...this.closureDays, target].sort((a, b) => a - b);
-            }
+            this.setClosureDay(target, !this.closureDays.includes(target));
         },
 
         setClosureDays(days) {
             this.closureDays = [...days].map(Number).sort((a, b) => a - b);
+            this.clearImpactPreview();
         },
 
         openDeleteModal(id, name) {
@@ -143,25 +161,21 @@ export function roomManager(pageRoomIds = [], defaults = {}, initialRooms = {}) 
 
         addFacilityTag(tag) {
             const current = (this.formRoom.facilities || '').split(',').map((s) => s.trim()).filter(Boolean);
-            if (!current.includes(tag)) {
-                current.push(tag);
-                this.formRoom.facilities = current.join(', ');
-            }
+            const targetLower = tag.trim().toLowerCase();
+            const exists = current.some((item) => item.toLowerCase() === targetLower);
+            const updated = exists
+                ? current.filter((item) => item.toLowerCase() !== targetLower)
+                : [...current, tag];
+            this.formRoom.facilities = updated.join(', ');
         },
 
         openBatchCapacityModal() {
             this.batchCapacity = this.batchCapacity || '40';
-            this.batchCapacityConfirming = false;
             this.batchCapacityModalOpen = true;
             this.$nextTick(() => {
                 window.renderIcons();
                 this.$refs.batchCapacityInput?.focus();
             });
-        },
-
-        submitBatchCapacity(event) {
-            if (this.selectedIds.length === 0) return;
-            submitFormElement(event.target);
         },
 
         submitBatch(action, params = {}) {

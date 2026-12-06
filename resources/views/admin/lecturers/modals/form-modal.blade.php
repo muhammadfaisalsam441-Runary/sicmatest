@@ -24,8 +24,8 @@
             <input type="hidden" name="lecturer_id" :value="formLecturer.id || ''">
             <input type="hidden" name="update_url" :value="formLecturer.updateUrl || ''">
 
-            @if ($errors->any() && $oldForm === 'lecturer')
-                <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+            @if (($errors->any() || session()->has('error')) && $oldForm === 'lecturer')
+                <x-alert variant="danger">{{ $errors->first() ?: session('error') }}</x-alert>
             @endif
 
             <div>
@@ -61,14 +61,17 @@
                 <div>
                     <label for="lecturer-functional-position" class="mb-1 block text-xs font-medium text-muted">Jabatan fungsional</label>
                     <input id="lecturer-functional-position" type="text" name="functional_position" x-model="formLecturer.functional_position" placeholder="Contoh: Lektor" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                    @if ($oldForm === 'lecturer') @error('functional_position') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
                 </div>
                 <div>
                     <label for="lecturer-rank" class="mb-1 block text-xs font-medium text-muted">Pangkat</label>
                     <input id="lecturer-rank" type="text" name="rank" x-model="formLecturer.rank" placeholder="Contoh: Penata Tingkat I" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                    @if ($oldForm === 'lecturer') @error('rank') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
                 </div>
                 <div>
                     <label for="lecturer-grade" class="mb-1 block text-xs font-medium text-muted">Golongan</label>
                     <input id="lecturer-grade" type="text" name="grade" x-model="formLecturer.grade" placeholder="Contoh: III/d" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
+                    @if ($oldForm === 'lecturer') @error('grade') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
                 </div>
             </div>
 
@@ -147,17 +150,22 @@
             </div>
 
             {{-- Target & Maks SKS --}}
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                    <label for="lecturer-target-sks" class="mb-1 block text-xs font-medium text-muted">Target SKS (Beban)</label>
-                    <input id="lecturer-target-sks" type="number" step="1" min="0" name="target_sks" x-model="formLecturer.target_sks" placeholder="Contoh: 12" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                    @if ($oldForm === 'lecturer') @error('target_sks') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
+            <div class="flex flex-col gap-2">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                        <label for="lecturer-target-sks" class="mb-1 block text-xs font-medium text-muted">Target SKS (Beban)</label>
+                        <input id="lecturer-target-sks" type="number" step="1" min="0" max="60" name="target_sks" x-model="formLecturer.target_sks" @disabled(! $period) placeholder="Contoh: 12" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:bg-page disabled:text-muted">
+                        @if ($oldForm === 'lecturer') @error('target_sks') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
+                    </div>
+                    <div>
+                        <label for="lecturer-max-sks" class="mb-1 block text-xs font-medium text-muted">Maksimum SKS</label>
+                        <input id="lecturer-max-sks" type="number" step="1" min="0" max="60" name="max_sks" x-model="formLecturer.max_sks" @disabled(! $period) placeholder="Contoh: 16" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:bg-page disabled:text-muted">
+                        @if ($oldForm === 'lecturer') @error('max_sks') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
+                    </div>
                 </div>
-                <div>
-                    <label for="lecturer-max-sks" class="mb-1 block text-xs font-medium text-muted">Maksimum SKS</label>
-                    <input id="lecturer-max-sks" type="number" step="1" min="0" name="max_sks" x-model="formLecturer.max_sks" placeholder="Contoh: 16" class="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none">
-                    @if ($oldForm === 'lecturer') @error('max_sks') <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p> @enderror @endif
-                </div>
+                @if (! $period)
+                    <p class="text-[11px] text-warning-ink">Aktifkan semester terlebih dahulu di Data Akademik untuk mengatur target &amp; maksimum SKS.</p>
+                @endif
             </div>
 
             <fieldset x-show="formLecturer.id" :disabled="!formLecturer.id" class="rounded-control border border-border p-3">

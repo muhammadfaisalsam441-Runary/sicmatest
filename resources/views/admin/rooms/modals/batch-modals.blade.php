@@ -53,8 +53,8 @@
                 <input type="hidden" name="room_ids[]" :value="id">
             </template>
 
-            @if ($errors->any() && old('form') === 'batch_capacity')
-                <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+            @if (($errors->any() || session()->has('error')) && old('form') === 'batch_capacity')
+                <x-alert variant="danger">{{ $errors->first() ?: session('error') }}</x-alert>
             @endif
 
             <div>
@@ -113,8 +113,8 @@
                 <input type="hidden" name="room_ids[]" :value="id">
             </template>
 
-            @if ($errors->any() && $oldForm === 'batch_facility')
-                <x-alert variant="danger">{{ $errors->first() }}</x-alert>
+            @if (($errors->any() || session()->has('error')) && $oldForm === 'batch_facility')
+                <x-alert variant="danger">{{ $errors->first() ?: session('error') }}</x-alert>
             @endif
 
             <div>
@@ -147,17 +147,28 @@
     <div class="absolute inset-0 bg-ink/80 backdrop-blur-sm" @click="reopenModalOpen = false"></div>
     <div class="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl">
         <div class="flex items-start justify-between border-b border-border pb-3">
-            <h3 id="room-reopen-title" class="text-lg font-bold text-ink">Buka kembali ruang <span x-text="closureToReopen.name"></span>?</h3>
+            <h3 id="room-reopen-title" class="text-lg font-bold text-ink"
+                x-text="closureToReopen.isRecurring ? 'Hapus aturan penutupan berulang ' + closureToReopen.name + '?' : (closureToReopen.isUpcoming ? 'Batalkan penutupan terjadwal ' + closureToReopen.name + '?' : 'Buka kembali ruang ' + closureToReopen.name + '?')"></h3>
             <button type="button" @click="reopenModalOpen = false" aria-label="Tutup konfirmasi buka ruang" class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
                 <i data-lucide="x" class="size-5" aria-hidden="true"></i>
             </button>
         </div>
-        <p class="mt-3 text-xs text-muted">Penutupan ruang akan dihapus sehingga ruang kembali tersedia untuk pemesanan.</p>
+        <p x-show="closureToReopen.isRecurring" x-cloak class="mt-3 rounded-lg border border-warning/30 bg-warning-soft/70 p-3 text-xs text-warning-ink">
+            Tindakan ini akan menghapus <strong>seluruh aturan penutupan berulang</strong><span x-show="closureToReopen.summary" x-text="' (' + closureToReopen.summary + ')'"></span> beserta semua blok jadwal yang terkait.
+        </p>
+        <p x-show="!closureToReopen.isRecurring && closureToReopen.isUpcoming" x-cloak class="mt-3 text-xs text-muted">
+            Penutupan terjadwal<span x-show="closureToReopen.summary" x-text="' (' + closureToReopen.summary + ')'"></span> akan dibatalkan sehingga ruang tetap dapat dipesan pada waktu tersebut.
+        </p>
+        <p x-show="!closureToReopen.isRecurring && !closureToReopen.isUpcoming" class="mt-3 text-xs text-muted">
+            Penutupan ruang akan dihapus sehingga ruang kembali tersedia untuk pemesanan.
+        </p>
         <form method="POST" :action="closureToReopen.url" class="mt-5 flex flex-wrap justify-end gap-2">
             @csrf
             @method('DELETE')
             <x-button variant="secondary" type="button" @click="reopenModalOpen = false">Batal</x-button>
-            <x-button variant="primary" type="submit" icon="lock-open">Buka Ruang</x-button>
+            <x-button variant="primary" type="submit" icon="lock-open">
+                <span x-text="closureToReopen.isRecurring ? 'Hapus Aturan' : (closureToReopen.isUpcoming ? 'Batalkan Penutupan' : 'Buka Ruang')"></span>
+            </x-button>
         </form>
     </div>
 </div>

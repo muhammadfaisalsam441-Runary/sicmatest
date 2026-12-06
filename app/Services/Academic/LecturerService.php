@@ -90,8 +90,15 @@ class LecturerService
 
             if ($isLeader && ! empty($data['leadership_position'])) {
                 $position = trim((string) $data['leadership_position']);
-                $from = ! empty($data['leadership_from']) ? $data['leadership_from'] : $today;
-                $to = ! empty($data['leadership_to']) ? $data['leadership_to'] : null;
+                $from = ! empty($data['leadership_from']) ? (string) $data['leadership_from'] : $today;
+                $to = ! empty($data['leadership_to']) ? (string) $data['leadership_to'] : null;
+
+                if ($to !== null && $to < $from) {
+                    throw new DomainException(
+                        'INVALID_LEADERSHIP_PERIOD',
+                        'Tanggal akhir menjabat tidak boleh sebelum tanggal mulai menjabat.'
+                    );
+                }
 
                 $terminateTerms($position, array_key_exists('is_leader', $data));
 
@@ -127,6 +134,13 @@ class LecturerService
             }
 
             $period = Period::query()->active()->first();
+
+            $hasNonEmptySks = (($data['target_sks'] ?? null) !== null && $data['target_sks'] !== '')
+                || (($data['max_sks'] ?? null) !== null && $data['max_sks'] !== '');
+
+            if ($period === null && $hasNonEmptySks) {
+                throw new DomainException('DATA_INCOMPLETE', 'Belum ada semester aktif untuk menyimpan target SKS.');
+            }
 
             if ($period !== null && (array_key_exists('target_sks', $data) || array_key_exists('max_sks', $data))) {
                 $lecturer->loadTargets()->updateOrCreate(
@@ -217,18 +231,23 @@ class LecturerService
                 throw new DomainException('DATA_INCOMPLETE', 'Belum ada semester aktif untuk menyimpan target SKS.');
             }
 
+            $affectedCount = 0;
+
             foreach ($lecturers as $lecturer) {
                 if ($action === 'set_target_sks') {
                     $target = $lecturer->loadTargets()->firstOrNew(['period_id' => $period->id]);
                     $before = $target->exists ? $target->only(['target_sks', 'max_sks']) : null;
                     $target->fill(['target_sks' => $data['target_sks'] ?? null, 'max_sks' => $data['max_sks'] ?? null])->save();
                     $this->audit->log('lecturer.batch_set_target_sks', $lecturer, $before, $target->only(['target_sks', 'max_sks']) + ['period_id' => $period->id]);
+                    $affectedCount++;
 
                     continue;
                 }
 
                 if ($action === 'remove_leadership') {
-                    $this->endAllLeadershipTerms($lecturer, 'lecturer.batch_remove_leadership');
+                    if ($this->endAllLeadershipTerms($lecturer, 'lecturer.batch_remove_leadership')) {
+                        $affectedCount++;
+                    }
 
                     continue;
                 }
@@ -243,9 +262,10 @@ class LecturerService
                 })->save();
                 $after = $lecturer->only(['profile_status', 'homebase']);
                 $this->audit->log('lecturer.batch_'.$action, $lecturer, $before, $after);
+                $affectedCount++;
             }
 
-            return $lecturers->count();
+            return $affectedCount;
         });
     }
 
@@ -288,6 +308,17 @@ class LecturerService
     {
         return DB::transaction(function () use ($items): int {
             $period = Period::query()->active()->first();
+
+            if ($period === null) {
+                foreach ($items as $item) {
+                    $hasNonEmptySks = (($item['target_sks'] ?? null) !== null && $item['target_sks'] !== '')
+                        || (($item['max_sks'] ?? null) !== null && $item['max_sks'] !== '');
+                    if ($hasNonEmptySks) {
+                        throw new DomainException('DATA_INCOMPLETE', 'Belum ada semester aktif untuk menyimpan target SKS.');
+                    }
+                }
+            }
+
             $updatedCount = 0;
 
             foreach ($items as $item) {
@@ -543,8 +574,28 @@ class LecturerService
                     continue;
                 }
 
-                $nip = preg_replace('/\D/', '', (string) $value('nip')) ?: null;
+                $rawNip = $value('nip');
+                $nip = null;
+                if ($rawNip !== null) {
+                    $cleanNip = preg_replace('/[\s\-]+/', '', $rawNip) ?? '';
+                    if (preg_match('/[eE]/', $rawNip) === 1 || preg_match('/^\d{18}$/', $cleanNip) !== 1) {
+                        throw new DomainException(
+                            'LECTURER_IMPORT_INVALID_NIP',
+                            "NIP dosen \"{$name}\" (baris {$rowNumber}) harus terdiri atas 18 angka (ditemukan: \"{$rawNip}\"). Pastikan kolom NIP di spreadsheet berformat Teks.",
+                            ['row' => $rowNumber, 'name' => $name],
+                        );
+                    }
+                    $nip = $cleanNip;
+                }
+
                 $nidn = $value('nidn');
+                if ($nidn !== null && mb_strlen($nidn) > 20) {
+                    throw new DomainException(
+                        'LECTURER_IMPORT_INVALID_NIDN',
+                        "NIDN dosen \"{$name}\" (baris {$rowNumber}) melebihi batas maksimal 20 karakter.",
+                        ['row' => $rowNumber, 'name' => $name],
+                    );
+                }
                 $homebaseText = Str::lower((string) $value('homebase'));
                 $homebase = match (true) {
                     Str::contains($homebaseText, ['luar', 'eksternal', 'external']) => LecturerHomebase::External,
@@ -592,10 +643,24 @@ class LecturerService
                         $lecturer->update($nip !== null || $nidn !== null ? $attributes : ['name' => $name, ...$attributes]);
                         $result['updated']++;
                     }
-                } catch (QueryException) {
+                } catch (QueryException $exception) {
+                    $sqlState = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+                    $errorMessage = Str::lower($exception->getMessage());
+                    $isUniqueConflict = str_starts_with($sqlState, '23')
+                        || str_contains($errorMessage, 'unique')
+                        || str_contains($errorMessage, 'duplicate');
+
+                    if ($isUniqueConflict) {
+                        throw new DomainException(
+                            'LECTURER_IMPORT_CONFLICT',
+                            "Data dosen \"{$name}\" (baris {$rowNumber}) bentrok dengan NIP atau NIDN yang sudah terdaftar pada dosen lain.",
+                            ['row' => $rowNumber, 'name' => $name],
+                        );
+                    }
+
                     throw new DomainException(
-                        'LECTURER_IMPORT_CONFLICT',
-                        "Data dosen \"{$name}\" (baris {$rowNumber}) bentrok dengan NIP atau NIDN yang sudah terdaftar pada dosen lain.",
+                        'LECTURER_IMPORT_FAILED',
+                        "Data dosen \"{$name}\" (baris {$rowNumber}) gagal disimpan karena format atau panjang data melebihi batas kolom.",
                         ['row' => $rowNumber, 'name' => $name],
                     );
                 }

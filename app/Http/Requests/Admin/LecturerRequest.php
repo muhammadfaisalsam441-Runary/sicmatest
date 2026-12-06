@@ -28,6 +28,8 @@ class LecturerRequest extends FormRequest
      */
     public function rules(): array
     {
+        $hasLeadership = $this->boolean('is_leader') || $this->filled('leadership_position');
+
         return [
             'name' => ['required', 'string', 'max:150'],
             'nidn' => ['nullable', 'string', 'max:20', Rule::unique('lecturers', 'nidn')->ignore($this->route('lecturer')?->id)],
@@ -40,7 +42,13 @@ class LecturerRequest extends FormRequest
             'is_leader' => ['sometimes', 'boolean'],
             'leadership_position' => ['nullable', 'required_if:is_leader,1,true', 'string', 'max:80'],
             'leadership_from' => ['nullable', 'date'],
-            'leadership_to' => ['nullable', 'date', ...($this->filled('leadership_from') ? ['after_or_equal:leadership_from'] : [])],
+            'leadership_to' => [
+                'nullable',
+                'date',
+                ...($hasLeadership
+                    ? [$this->filled('leadership_from') ? 'after_or_equal:leadership_from' : 'after_or_equal:today']
+                    : []),
+            ],
             'target_sks' => ['nullable', 'integer', 'min:0', 'max:60'],
             'max_sks' => ['nullable', 'integer', 'min:0', 'max:60', ...($this->filled('target_sks') ? ['gte:target_sks'] : [])],
             'course_selection_present' => ['sometimes', 'accepted'],
@@ -58,6 +66,9 @@ class LecturerRequest extends FormRequest
             'max_sks.gte' => 'Maksimum SKS harus lebih besar atau sama dengan target SKS.',
             'nip.regex' => 'NIP terdiri atas 18 angka.',
             'leadership_position.required_if' => 'Isi nama jabatan pimpinan atau matikan status pimpinan.',
+            'leadership_to.after_or_equal' => $this->filled('leadership_from')
+                ? 'Tanggal akhir menjabat harus sama atau setelah tanggal mulai menjabat.'
+                : 'Tanggal akhir menjabat harus sama atau setelah hari ini bila tanggal mulai dikosongkan.',
         ];
     }
 

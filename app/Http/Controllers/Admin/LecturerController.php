@@ -88,18 +88,26 @@ class LecturerController extends Controller
             ]];
         });
 
-        $lecturersPayload = $lecturers->getCollection()->mapWithKeys(function (Lecturer $lecturer): array {
+        $oldBulkLecturers = old('form') === 'bulk_lecturers' && is_array(old('lecturers'))
+            ? collect(old('lecturers'))
+                ->filter(fn (mixed $item): bool => is_array($item) && is_numeric($item['id'] ?? null))
+                ->keyBy(fn (array $item): int => (int) $item['id'])
+                ->all()
+            : [];
+
+        $lecturersPayload = $lecturers->getCollection()->mapWithKeys(function (Lecturer $lecturer) use ($oldBulkLecturers): array {
             $target = $lecturer->loadTargets->first();
+            $oldItem = $oldBulkLecturers[$lecturer->id] ?? null;
 
             return [$lecturer->id => [
                 'id' => $lecturer->id,
-                'name' => $lecturer->name,
-                'nip' => $lecturer->nip ?? '',
-                'nidn' => $lecturer->nidn ?? '',
-                'homebase' => $lecturer->homebase?->value ?? '',
-                'profile_status' => $lecturer->profile_status->value,
-                'target_sks' => $target?->target_sks !== null ? (string) $target->target_sks : '',
-                'max_sks' => $target?->max_sks !== null ? (string) $target->max_sks : '',
+                'name' => is_array($oldItem) ? (string) ($oldItem['name'] ?? '') : $lecturer->name,
+                'nip' => is_array($oldItem) ? (string) ($oldItem['nip'] ?? '') : ($lecturer->nip ?? ''),
+                'nidn' => is_array($oldItem) ? (string) ($oldItem['nidn'] ?? '') : ($lecturer->nidn ?? ''),
+                'homebase' => is_array($oldItem) ? (string) ($oldItem['homebase'] ?? '') : ($lecturer->homebase?->value ?? ''),
+                'profile_status' => is_array($oldItem) ? (string) ($oldItem['profile_status'] ?? $lecturer->profile_status->value) : $lecturer->profile_status->value,
+                'target_sks' => is_array($oldItem) ? (string) ($oldItem['target_sks'] ?? '') : ($target?->target_sks !== null ? (string) $target->target_sks : ''),
+                'max_sks' => is_array($oldItem) ? (string) ($oldItem['max_sks'] ?? '') : ($target?->max_sks !== null ? (string) $target->max_sks : ''),
             ]];
         })->all();
 
@@ -137,7 +145,15 @@ class LecturerController extends Controller
         $lecturers = $this->filteredQuery($period, $filter, $keyword, $sort, $dir)->get();
 
         $rows = $lecturers->map(function (Lecturer $lecturer): array {
-            $term = $lecturer->leadershipTerms->first(fn ($t) => $t->isActiveOn(now()));
+            $activeTerm = $lecturer->leadershipTerms->first(fn ($t) => $t->isActiveOn(now()));
+            $upcomingTerm = $activeTerm === null
+                ? $lecturer->leadershipTerms
+                    ->filter(fn ($t) => $t->valid_from->gt(today()))
+                    ->sortBy('valid_from')
+                    ->first()
+                : null;
+            $leadershipLabel = $activeTerm?->position
+                ?? ($upcomingTerm !== null ? 'Terjadwal: '.$upcomingTerm->position : '');
             $target = $lecturer->loadTargets->first();
 
             return [
@@ -149,7 +165,7 @@ class LecturerController extends Controller
                 $lecturer->rank ?? '',
                 $lecturer->grade ?? '',
                 $lecturer->profile_status->label(),
-                $term?->position ?? '',
+                $leadershipLabel,
                 $target?->target_sks ?? '',
                 $target?->max_sks ?? '',
             ];
@@ -176,6 +192,20 @@ class LecturerController extends Controller
 
     public function bulkUpdate(Request $request, LecturerService $lecturers): RedirectResponse
     {
+        $items = array_filter((array) $request->input('lecturers', []), 'is_array');
+        $attributes = [];
+        foreach ($items as $index => $item) {
+            $label = trim((string) ($item['name'] ?? '')) ?: 'baris '.((int) $index + 1);
+            $attributes["lecturers.{$index}.id"] = "ID dosen ({$label})";
+            $attributes["lecturers.{$index}.name"] = "nama dosen ({$label})";
+            $attributes["lecturers.{$index}.nip"] = "NIP ({$label})";
+            $attributes["lecturers.{$index}.nidn"] = "NIDN ({$label})";
+            $attributes["lecturers.{$index}.homebase"] = "homebase ({$label})";
+            $attributes["lecturers.{$index}.profile_status"] = "status profil ({$label})";
+            $attributes["lecturers.{$index}.target_sks"] = "target SKS ({$label})";
+            $attributes["lecturers.{$index}.max_sks"] = "maksimum SKS ({$label})";
+        }
+
         $validator = Validator::make($request->all(), [
             'lecturers' => ['required', 'array', 'min:1'],
             'lecturers.*.id' => ['required', 'integer', 'distinct', Rule::exists('lecturers', 'id')->whereNull('deleted_at')],
@@ -187,13 +217,12 @@ class LecturerController extends Controller
             'lecturers.*.target_sks' => ['nullable', 'integer', 'min:0', 'max:60'],
             'lecturers.*.max_sks' => ['nullable', 'integer', 'min:0', 'max:60'],
         ], [
-            'lecturers.*.nip.regex' => 'NIP harus terdiri atas 18 angka.',
-            'lecturers.*.nip.distinct' => 'NIP tidak boleh duplikat pada daftar.',
-            'lecturers.*.nidn.distinct' => 'NIDN tidak boleh duplikat pada daftar.',
-        ]);
+            'lecturers.*.nip.regex' => ':attribute harus terdiri atas 18 angka.',
+            'lecturers.*.nip.distinct' => ':attribute tidak boleh duplikat pada daftar.',
+            'lecturers.*.nidn.distinct' => ':attribute tidak boleh duplikat pada daftar.',
+        ], $attributes);
 
-        $validator->after(function (\Illuminate\Validation\Validator $validator) use ($request): void {
-            $items = array_filter((array) $request->input('lecturers', []), 'is_array');
+        $validator->after(function (\Illuminate\Validation\Validator $validator) use ($items): void {
             $nips = collect($items)->map(fn (array $item): string => trim((string) ($item['nip'] ?? '')))->filter()->unique()->values()->all();
             $nidns = collect($items)->map(fn (array $item): string => trim((string) ($item['nidn'] ?? '')))->filter()->unique()->values()->all();
 
@@ -205,6 +234,7 @@ class LecturerController extends Controller
                 : [];
 
             foreach ($items as $index => $item) {
+                $label = trim((string) ($item['name'] ?? '')) ?: 'baris '.((int) $index + 1);
                 $rowId = is_numeric($item['id'] ?? null) ? (int) $item['id'] : null;
                 $nip = trim((string) ($item['nip'] ?? ''));
                 $nidn = trim((string) ($item['nidn'] ?? ''));
@@ -212,19 +242,19 @@ class LecturerController extends Controller
                 if ($nip !== '' && ! $validator->errors()->has("lecturers.{$index}.nip")) {
                     $ownerId = $ownersByNip[$nip] ?? null;
                     if ($ownerId !== null && $ownerId !== $rowId) {
-                        $validator->errors()->add("lecturers.{$index}.nip", 'NIP sudah terdaftar pada dosen lain.');
+                        $validator->errors()->add("lecturers.{$index}.nip", "NIP ({$label}) sudah terdaftar pada dosen lain.");
                     }
                 }
 
                 if ($nidn !== '' && ! $validator->errors()->has("lecturers.{$index}.nidn")) {
                     $ownerId = $ownersByNidn[$nidn] ?? null;
                     if ($ownerId !== null && $ownerId !== $rowId) {
-                        $validator->errors()->add("lecturers.{$index}.nidn", 'NIDN sudah terdaftar pada dosen lain.');
+                        $validator->errors()->add("lecturers.{$index}.nidn", "NIDN ({$label}) sudah terdaftar pada dosen lain.");
                     }
                 }
 
                 if (isset($item['target_sks'], $item['max_sks']) && $item['target_sks'] !== '' && $item['max_sks'] !== '' && (int) $item['max_sks'] < (int) $item['target_sks']) {
-                    $validator->errors()->add("lecturers.{$index}.max_sks", 'Maksimum SKS harus lebih besar atau sama dengan target SKS.');
+                    $validator->errors()->add("lecturers.{$index}.max_sks", "Maksimum SKS ({$label}) harus lebih besar atau sama dengan target SKS.");
                 }
             }
         });
@@ -276,15 +306,27 @@ class LecturerController extends Controller
 
     public function batchUpdate(BatchLecturerRequest $request, LecturerService $lecturers): RedirectResponse
     {
+        $action = (string) $request->validated('action');
         $count = $lecturers->batchUpdate(
             array_map('intval', $request->validated('lecturer_ids')),
-            $request->validated('action'),
+            $action,
             $request->safe()->only(['target_sks', 'max_sks']),
         );
 
+        if ($count === 0) {
+            return back()->with('toast', [
+                'type' => 'info',
+                'title' => $action === 'remove_leadership'
+                    ? 'Tidak ada status pimpinan aktif atau terjadwal yang perlu dicabut'
+                    : 'Tidak ada data dosen yang diperbarui',
+            ]);
+        }
+
         return back()->with('toast', [
             'type' => 'success',
-            'title' => "Berhasil memperbarui {$count} dosen",
+            'title' => $action === 'remove_leadership'
+                ? "Status pimpinan dicabut dari {$count} dosen"
+                : "Berhasil memperbarui {$count} dosen",
         ]);
     }
 
@@ -323,6 +365,6 @@ class LecturerController extends Controller
             ]);
         }
 
-        return back()->with('toast', ['type' => 'success', 'title' => "{$result['created']} dosen baru, {$result['updated']} diperbarui", 'message' => 'Dosen tanpa NIDN tetap berstatus Perlu verifikasi.']);
+        return back()->with('toast', ['type' => 'success', 'title' => "{$result['created']} dosen baru, {$result['updated']} diperbarui", 'message' => 'Dosen tanpa NIP dan NIDN tetap berstatus Perlu verifikasi.']);
     }
 }
